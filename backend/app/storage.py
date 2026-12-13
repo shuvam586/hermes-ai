@@ -39,6 +39,16 @@ class StorageService:
 
         return await asyncio.to_thread(_download)
 
+    async def remove_files(self, paths: list[str]) -> int:
+        if not paths:
+            return 0
+
+        def _remove() -> list[dict]:
+            return self._client.storage.from_(self.bucket).remove(paths)
+
+        removed = await asyncio.to_thread(_remove)
+        return len(removed)
+
     async def get_signed_url(self, path: str, expires_in: int = 3600) -> str:
         def _sign() -> str:
             res = self._client.storage.from_(self.bucket).create_signed_url(

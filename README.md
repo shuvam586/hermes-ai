@@ -58,6 +58,7 @@ npm run dev                       # http://localhost:5173
 | :--- | :--- | :--- |
 | `POST` | `/onboarding/upload` | Upload an ERP export; runs the active spec, or returns a draft mapping or drift report |
 | `GET` / `POST` | `/clients` | List clients / create one (`name`, `code`) |
+| `DELETE` | `/clients/{id}` | Delete a client, all its data (FK cascade) and its storage files |
 | `POST` | `/onboarding/specs/preview` | Dry-run an edited spec on the first 20 rows: valid and invalid rows, `coercion_warnings`, file profile |
 | `POST` | `/onboarding/specs/approve` | Save a new spec version, deactivate the old one, execute or replay the batch |
 | `GET` | `/onboarding/batches` | Recent ingestion batches (`?client_id=`) |
@@ -77,7 +78,7 @@ python -m backend.scripts.generate_chaos          # 5 ERP files + 25 invoice PDF
 python -m backend.scripts.run_benchmark           # needs the API running on :8000
 ```
 
-The chaos set holds three dirty ERP formats (Latin-1 CSV with title rows and lakh-grouped prices, SAP-style XLSX in grams, nested JSON order lines), a month-2 file with a renamed column and mixed date formats (structural drift), a month-3 file with every date switched to ISO (semantic drift), and 25 invoices in three layouts, 3 of them scanned images: 15 clean and 10 injected failures. The benchmark scores mapping accuracy, loaded-value accuracy, drift detection and recovery, discrepancy precision and recall per status and per code, hash idempotency, and P50/P95 latency. It writes `backend/scripts/benchmark_report.json`. Each run uses a fresh client, so runs don't interfere.
+The chaos set holds three dirty ERP formats (Latin-1 CSV with title rows and lakh-grouped prices, SAP-style XLSX in grams, nested JSON order lines), a month-2 file with a renamed column and mixed date formats (structural drift), a month-3 file with every date switched to ISO (semantic drift), and 25 invoices in three layouts, 3 of them scanned images: 15 clean and 10 injected failures. The benchmark scores mapping accuracy, loaded-value accuracy, drift detection and recovery, discrepancy precision and recall per status and per code, hash idempotency, and P50/P95 latency. It writes `backend/scripts/benchmark_report.json`. Each run uses a fresh client, so runs don't interfere, and deletes it afterwards (`--keep-client` keeps it for inspection).
 
 ### Latest results
 

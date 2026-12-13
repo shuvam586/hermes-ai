@@ -64,13 +64,13 @@ Legend: ✅ Done · 🟡 Partial / deviates from spec · ❌ Not started
 ### Step 7.2 — Chaos Benchmark: ✅
 - `generate_chaos.py`: 5 ERP files (legacy CSV, SAP XLSX in grams, nested JSON, month-2 structural drift, month-3 semantic drift) and 25 invoices (15 clean, 10 failures) in 3 layouts, 3 scanned.
 - `run_benchmark.py`: mapping accuracy vs ground truth, loaded-value accuracy, drift detection/recovery, status and per-code precision/recall, hash idempotency, P50/P95 for compile-only, full request and invoice processing.
-- Each run stamps PDFs with a run ID, because the file-hash dedupe is global and repeated runs used to return stale invoices.
+- Each run stamps PDFs with a run ID, because the file-hash dedupe is global and repeated runs used to return stale invoices. Each run's `BENCH_*` client is deleted (rows + storage files) at the end of the run unless `--keep-client` is passed.
 
 ---
 
 ## API (SPEC §7)
 
-All 9 endpoints plus `/health` are implemented on the ORM (`metrics.py` stays SQL for its aggregates) and were exercised live. Beyond the SPEC §7 contract, the console is served by `GET`/`POST /clients`, `GET /onboarding/batches/{id}`, the file profile + invalid rows returned by spec preview, and the `?client_id=` filter on the invoice list (full current list in `README.md`).
+All 9 endpoints plus `/health` are implemented on the ORM (`metrics.py` stays SQL for its aggregates) and were exercised live. Beyond the SPEC §7 contract, the console is served by `GET`/`POST`/`DELETE /clients` (delete cascades to the client's rows and removes its storage files), `GET /onboarding/batches/{id}`, the file profile + invalid rows returned by spec preview, and the `?client_id=` filter on the invoice list (full current list in `README.md`).
 
 | Endpoint | Note |
 |---|---|

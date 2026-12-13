@@ -3,7 +3,8 @@ End-to-end benchmark against a running API (uvicorn backend.app.main:app --port 
 
 Run from the repo root:  python -m backend.scripts.run_benchmark [--repeats N]
 
-Each run creates a fresh benchmark client. PDFs get a per-run trailer so their
+Each run creates a fresh benchmark client and deletes it (rows + storage files)
+when finished, unless --keep-client is given. PDFs get a per-run trailer so their
 SHA-256 differs from earlier runs (file-hash dedup is global), while the bytes
 stay identical within a run so the exact-duplicate check is meaningful.
 
@@ -27,10 +28,15 @@ import httpx
 from sqlalchemy import text
 
 from backend.app.db import AsyncSessionLocal, engine
+from backend.app.storage import storage_service
 
 BASE_URL = "http://127.0.0.1:8000"
 CHAOS_DIR = Path(__file__).resolve().parent / "chaos_data"
 REPORT_PATH = Path(__file__).resolve().parent / "benchmark_report.json"
+
+# Tracks the active run's client so main() can clean it up even if the run fails.
+_ACTIVE_CLIENT_ID: str | None = None
+_ACTIVE_CLIENT_DELETED = False
 
 
 def _pct(values: list[float], q: float) -> float:
@@ -46,7 +52,10 @@ def _ratio(num: int, den: int) -> float:
 
 
 async def _create_client() -> str:
+    global _ACTIVE_CLIENT_ID, _ACTIVE_CLIENT_DELETED
     cid = str(uuid4())
+    _ACTIVE_CLIENT_ID = cid
+    _ACTIVE_CLIENT_DELETED = False
     async with AsyncSessionLocal() as db:
         await db.execute(
             text("INSERT INTO clients (id, name, code) VALUES (:id, :name, :code)"),
@@ -54,6 +63,28 @@ async def _create_client() -> str:
         )
         await db.commit()
     return cid
+
+
+async def _delete_client(client_id: str) -> None:
+    """Remove a benchmark client, its cascaded rows, and its storage files (best-effort)."""
+    global _ACTIVE_CLIENT_DELETED
+    _ACTIVE_CLIENT_DELETED = True
+    async with AsyncSessionLocal() as db:
+        paths = (
+            await db.execute(
+                text("SELECT storage_path FROM ingestion_batches WHERE client_id = :c "
+                     "UNION ALL SELECT storage_path FROM invoices WHERE client_id = :c"),
+                {"c": client_id},
+            )
+        ).scalars().all()
+        await db.execute(text("DELETE FROM clients WHERE id = :c"), {"c": client_id})
+        await db.commit()
+    if paths:
+        try:
+            await storage_service.remove_files([p for p in paths if p])
+        except Exception:
+            pass  # DB is consistent; leftover files are harmless clutter
+    print(f"Deleted benchmark client {client_id} ({len(paths)} storage files removed, best-effort)")
 
 
 async def _loaded_rows(client_id: str) -> dict[tuple[str, str], dict]:
@@ -105,7 +136,7 @@ async def _approve(http: httpx.AsyncClient, body: dict) -> dict:
     return res.json()
 
 
-async def run_benchmark(repeats: int) -> dict:
+async def run_benchmark(repeats: int, cleanup_client: bool = True) -> dict:
     gt = json.loads((CHAOS_DIR / "ground_truth.json").read_text(encoding="utf-8"))
     client_id = await _create_client()
     run_tag = uuid4().hex
@@ -340,19 +371,28 @@ async def run_benchmark(repeats: int) -> dict:
     print("=================================================================")
     REPORT_PATH.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
     print(f"Full report: {REPORT_PATH}\n")
+    if cleanup_client:
+        await _delete_client(client_id)
+    else:
+        print(f"Kept benchmark client {client_id} (--keep-client)\n")
     return report
 
 
-async def main(repeats: int) -> None:
+async def main(repeats: int, keep_client: bool = False) -> None:
     engine.echo = False
     try:
-        await run_benchmark(repeats)
+        await run_benchmark(repeats, cleanup_client=not keep_client)
     finally:
+        # Failure path: run_benchmark's own cleanup never ran, so its client would leak.
+        if not keep_client and _ACTIVE_CLIENT_ID and not _ACTIVE_CLIENT_DELETED:
+            await _delete_client(_ACTIVE_CLIENT_ID)
         await engine.dispose()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--repeats", type=int, default=7, help="repeat uploads per ERP file for latency")
+    parser.add_argument("--keep-client", action="store_true",
+                        help="keep the BENCH_* client and its data after the run (default: delete it)")
     args = parser.parse_args()
-    asyncio.run(main(args.repeats))
+    asyncio.run(main(args.repeats, keep_client=args.keep_client))
