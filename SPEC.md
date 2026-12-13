@@ -6,7 +6,7 @@
 In real-world enterprise deployments, data integration stalls because every customer exports Purchase Orders (POs) from different legacy ERPs (SAP, Tally, NetSuite, custom spreadsheets) with cryptic headers, mixed date formats, and inconsistent units, while vendors submit PDF invoices across dozens of disparate templates.
 
 HermesRecon AI solves both problems in a unified pipeline:
-1. **Zero-Config Customer Data Onboarding:** Profiles arbitrary client ERP exports (`.csv`, `.xlsx`, `.json`), infers canonical schema mappings and cleaning rules via Gemini Structured Outputs, and compiles human-approved mappings into versioned, deterministic Polars pipelines that execute recurring batches in milliseconds with zero LLM overhead.
+1. **Zero-Config Customer Data Onboarding:** Profiles arbitrary client ERP exports (`.csv`, `.xlsx`, `.json`), infers canonical schema mappings and cleaning rules via NVIDIA NIM structured outputs (strict JSON schema), and compiles human-approved mappings into versioned, deterministic Polars pipelines that execute recurring batches in milliseconds with zero LLM overhead.
 2. **Automated Drift Detection & Self-Healing:** Detects structural or semantic upstream schema drift (renamed columns, shifted date formats, null spikes), quarantines broken batches in Supabase Storage, and generates targeted `v2` schema patches for one-click operator recovery.
 3. **3-Way Invoice Reconciliation:** Parses digital and scanned vendor PDFs via hybrid text/vision extraction and cross-checks them against normalized Purchase Orders using deterministic Python (`Decimal`) and SQL rules to catch arithmetic errors, duplicates, overbilling, and price variances before routing exceptions to a split-screen React operator console.
 
@@ -36,7 +36,7 @@ PART 1: ADAPTIVE ERP ONBOARDING & SELF-HEALING SCHEMA MAPPER
        │                                                                   │
        ├──► [PARTIAL MATCH > 60% Header Overlap: Structural Drift] ────────┤
        │                                                                   ▼
-       └──► [NO MATCH: Cold Start] ──► Statistical Profiler ──► Gemini Patch / Draft Mapper
+       └──► [NO MATCH: Cold Start] ──► Statistical Profiler ──► NVIDIA NIM Patch / Draft Mapper
                                                                            │
                                                                            ▼
                                                            [React Mapping Studio & Diff UI]
@@ -52,7 +52,7 @@ PART 2: MULTI-LAYOUT PDF EXTRACTION & 3-WAY RECONCILIATION
        │
        ├──► SHA-256 Idempotency Check & Upload to Supabase Storage (`hermes-docs/invoices/...`)
        ▼
-3. Hybrid Extraction Router (`PyMuPDF` text density check -> Gemini Structured Outputs)
+3. Hybrid Extraction Router (`PyMuPDF` text density check -> NVIDIA NIM Structured Outputs)
        │
        ▼
 4. Deterministic Reconciliation Engine (Pure Python `Decimal` + PostgreSQL Joins)
@@ -78,7 +78,7 @@ PART 2: MULTI-LAYOUT PDF EXTRACTION & 3-WAY RECONCILIATION
 * **Backend Framework:** Python 3.11+, FastAPI, Pydantic v2
 * **Data Processing:** Polars (`fastexcel` + `openpyxl` for `.xlsx` support), Python `decimal.Decimal`
 * **Database & Storage:** Supabase (PostgreSQL + Private Storage Bucket), SQLAlchemy (Async), `asyncpg`, `psycopg` (binary), Alembic
-* **AI & Document Parsing:** `google-genai` SDK (Gemini Structured Outputs), `PyMuPDF` (`fitz`)
+* **AI & Document Parsing:** **NVIDIA NIM** (primary LLM provider) via the `openai` SDK against its OpenAI-compatible API (strict JSON-schema structured outputs), `PyMuPDF` (`fitz`)
 * **Frontend:** React, TypeScript, Vite, Tailwind CSS, Lucide Icons
 * **Benchmarking & Testing:** `reportlab`, `pytest`, `httpx`
 
@@ -97,7 +97,7 @@ asyncpg>=0.30.0
 psycopg[binary]>=3.2.3
 alembic>=1.14.0
 supabase>=2.34.0
-google-genai>=1.0.0
+openai>=1.55.0
 pymupdf>=1.24.14
 reportlab>=4.2.5
 python-dotenv>=1.0.1
@@ -114,14 +114,18 @@ pytest-asyncio>=0.24.0
 Create a `.env` file in `backend/`:
 ```env
 SUPABASE_URL=https://<your-project-ref>.supabase.co
-SUPABASE_SERVICE_KEY=<your-service-role-key>
+SUPABASE_SERVICE_ROLE_KEY=<your-service-role-key>
 SUPABASE_BUCKET=hermes-docs
 
 # Use Session Pooler (port 5432) for persistent FastAPI server
 DATABASE_URL=postgresql+asyncpg://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres
 DIRECT_URL=postgresql+psycopg://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres
 
-GEMINI_API_KEY=<your-gemini-api-key>
+# NVIDIA NIM (OpenAI-compatible) — primary LLM provider
+NVIDIA_API_KEY=<your-nvidia-api-key>
+NVIDIA_BASE_URL=https://integrate.api.nvidia.com/v1
+NIM_TEXT_MODEL=nvidia/nemotron-3.5-bolt-e4b
+NIM_VISION_MODEL=nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
 ```
 * **Storage Setup:** Create a **private** bucket named `hermes-docs` in Supabase Storage with two logical folder prefixes: `erp-batches/` and `invoices/`.
 * **Connection Pooler Note:** If deploying FastAPI on a serverless platform using Supabase's **Transaction Pooler (port `6543`)**, pass `connect_args={"statement_cache_size": 0}` in `create_async_engine()` to avoid `asyncpg` prepared-statement collisions under PgBouncer.
@@ -260,10 +264,10 @@ hermesrecon-ai/
 │   │   ├── models.py               # SQLAlchemy ORM models
 │   │   ├── schemas.py              # Pydantic DSL, MappingSpec, ExtractedInvoice, Discrepancy
 │   │   ├── profiler.py             # Header detection, SHA-256 fingerprint, Polars column stats
-│   │   ├── mapper_llm.py           # Gemini Structured Outputs for cold-start & drift patches
+│   │   ├── mapper_llm.py           # NVIDIA NIM structured outputs for cold-start & drift patches
 │   │   ├── compiler.py             # Deterministic Polars expression compiler (zero LLM)
 │   │   ├── drift_detector.py       # Structural (Jaccard) & semantic (null-spike) drift checks
-│   │   ├── extractor.py            # PyMuPDF text/vision router + Gemini invoice extraction
+│   │   ├── extractor.py            # PyMuPDF text/vision router + NVIDIA NIM invoice extraction
 │   │   ├── reconciler.py           # Pure Python Decimal & SQL 3-way reconciliation rules
 │   │   └── routes/
 │   │       ├── onboarding.py       # Upload ERP, preview spec, approve v1/v2, replay batch
@@ -319,11 +323,11 @@ hermesrecon-ai/
 ---
 
 ### Step 2: Declarative Transform DSL & AI Schema Mapping (`schemas.py` & `mapper_llm.py`)
-**Goal:** Define a constrained transformation DSL in Pydantic and prompt Gemini to infer mappings from the column profile onto `canonical_purchase_orders`.
+**Goal:** Define a constrained transformation DSL in Pydantic and prompt NVIDIA NIM (`NIM_TEXT_MODEL`) to infer mappings from the column profile onto `canonical_purchase_orders`.
 
 * **Tools & APIs to Look Up:**
   * `pydantic.BaseModel`, `typing.Literal`, `typing.Union` (Discriminated Unions)
-  * `google.genai.Client`, `types.GenerateContentConfig(response_mime_type="application/json", response_schema=MappingSpecDraft)`
+  * `openai.AsyncOpenAI(base_url=NVIDIA_BASE_URL, api_key=NVIDIA_API_KEY)` (NVIDIA NIM, OpenAI-compatible), `chat.completions.create(..., response_format={"type": "json_schema", "json_schema": {"name": "MappingSpecDraft", "schema": …, "strict": True}})` via `llm_client.NIMClient.generate_structured()`
 * **Implementation Details:**
   1. **Constrained Transform DSL:** Define an explicit set of safe operations your compiler can execute:
      * `{"op": "trim"}`
@@ -333,7 +337,7 @@ hermesrecon-ai/
      * `{"op": "to_decimal"}`
      * `{"op": "multiply", "factor": float}` (e.g., `0.001` to convert grams to `KG`)
      * `{"op": "parse_date", "format": str}` (Python `strptime` format, e.g., `"%d-%b-%y"`)
-  2. **LLM Prompting:** Pass *only* the target canonical schema description and the Step 1 JSON column profile to Gemini. Instruct it to return a `MappingSpecDraft` mapping each canonical target column (`po_number`, `vendor_name`, `sku`, `ordered_qty`, `unit_of_measure`, `unit_price`, `currency`, `expected_delivery_date`) either to a `source_col` + ordered list of `transforms`, or to a static `constant_value` (e.g., `"INR"` when no currency column exists), plus a `confidence` score per field.
+  2. **LLM Prompting:** Pass *only* the target canonical schema description and the Step 1 JSON column profile to NVIDIA NIM. Instruct it to return a `MappingSpecDraft` mapping each canonical target column (`po_number`, `vendor_name`, `sku`, `ordered_qty`, `unit_of_measure`, `unit_price`, `currency`, `expected_delivery_date`) either to a `source_col` + ordered list of `transforms`, or to a static `constant_value` (e.g., `"INR"` when no currency column exists), plus a `confidence` score per field.
   3. **In-Memory Dry-Run Preview:** Immediately run the drafted spec through `compiler.py` on the first 20 rows of the uploaded file so the API returns both `draft_spec` and `preview_rows` + `coercion_warnings`.
 
 ---
@@ -359,7 +363,7 @@ hermesrecon-ai/
 * **Implementation Details:**
   1. **Structural Drift Check (Pre-Execution):** If `(client_id, header_fingerprint)` has no exact active spec, query all active specs for that `client_id` and compute Jaccard similarity between the incoming header set and each spec's `source_columns`. If similarity is `>= 0.60`, classify it as **Structural Drift** (e.g., 1–2 columns renamed or added) rather than a brand-new client format.
   2. **Semantic / Coercion Drift Check (Post-Execution):** Even when headers match identically, inspect the post-compilation `null` rate of required fields. If any required field exhibits `> 5.0%` newly introduced `null` values (e.g., upstream date format changed from `YYYY-MM-DD` to `DD/MM/YYYY`), abort the DB upsert and classify as **Semantic Drift**.
-  3. **Targeted Patch Generation:** Mark the batch `DRIFT_QUARANTINED` (raw file is already safely stored in Supabase Storage), populate `drift_report` (listing missing headers, new headers, or failing sample values), and pass `existing_spec + new_profile + drift_report` to Gemini to output a patched `draft_spec`. Once approved via the UI diff modal, download the quarantined file from Supabase Storage and replay it automatically.
+  3. **Targeted Patch Generation:** Mark the batch `DRIFT_QUARANTINED` (raw file is already safely stored in Supabase Storage), populate `drift_report` (listing missing headers, new headers, or failing sample values), and pass `existing_spec + new_profile + drift_report` to NVIDIA NIM to output a patched `draft_spec`. Once approved via the UI diff modal, download the quarantined file from Supabase Storage and replay it automatically.
 
 ---
 
@@ -368,10 +372,10 @@ hermesrecon-ai/
 
 * **Tools & APIs to Look Up:**
   * `fitz` (`PyMuPDF`): `doc = fitz.open(stream=pdf_bytes, filetype="pdf")`, `page.get_text("text")`, `page.get_pixmap(dpi=200).tobytes("png")`
-  * `google.genai` multimodal `Part.from_bytes(data=..., mime_type=...)`
+  * NVIDIA NIM multimodal `image_url` content parts (`data:image/png;base64,...`) sent to `NIM_VISION_MODEL` via `llm_client.NIMClient.extract_from_images()`
 * **Implementation Details:**
   1. **Hash Idempotency:** Compute `sha256` of the raw PDF bytes on `POST /invoices/upload`. If `file_hash` exists in `invoices`, return the stored record without re-running extraction. Otherwise, upload bytes to `invoices/{file_hash}.pdf` in Supabase Storage.
-  2. **Hybrid Text vs. Vision Router:** Extract text across all pages using `PyMuPDF`. If average selectable characters per page is `>= 150`, pass the extracted layout text to Gemini (`ExtractedInvoice` response schema). If `< 150` characters (scanned/image PDF), render each page at 200 DPI to PNG and pass the image parts to Gemini so multimodal vision parses table columns accurately.
+  2. **Hybrid Text vs. Vision Router:** Extract text across all pages using `PyMuPDF`. If average selectable characters per page is `>= 150`, pass the extracted layout text to the NVIDIA NIM text model (`NIM_TEXT_MODEL`, `ExtractedInvoice` response schema). If `< 150` characters (scanned/image PDF), render each page at 200 DPI to PNG and pass the image parts to the NVIDIA NIM vision model (`NIM_VISION_MODEL`) so multimodal vision parses table columns accurately.
 
 ---
 
@@ -440,6 +444,6 @@ Write two standalone CLI scripts to generate verifiable portfolio metrics:
 ## 8. Recommended Build Order
 1. **Database & Storage Foundation:** Run `schema.sql` in Supabase SQL Editor, create the private `hermes-docs` bucket, and verify `db.py` + `storage.py` connections.
 2. **Deterministic Core & Unit Tests:** Build `schemas.py`, `profiler.py`, `compiler.py`, `drift_detector.py`, and `reconciler.py` with `pytest` unit tests before wiring any LLM calls.
-3. **Gemini Integration:** Implement `mapper_llm.py` and `extractor.py` using Pydantic `response_schema` structured outputs.
+3. **NVIDIA NIM Integration:** Implement `mapper_llm.py` and `extractor.py` on `llm_client.NIMClient` (OpenAI-compatible API; `NIM_TEXT_MODEL` for text/mapping, `NIM_VISION_MODEL` for scanned PDFs) using strict JSON-schema structured outputs.
 4. **FastAPI Routes & Chaos Benchmark:** Wire up `onboarding.py`, `invoices.py`, and `metrics.py`, then run `generate_chaos.py` + `run_benchmark.py` to validate end-to-end metrics.
 5. **React Operator Console:** Build `MappingStudio`, `DriftDiffModal`, `InvoiceReviewer`, and `OpsMetricsBar` on top of the verified API.

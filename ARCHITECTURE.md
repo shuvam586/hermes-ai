@@ -17,7 +17,7 @@ A common failure mode in enterprise AI prototypes is asking an LLM to act as bot
 ---
 
 ### 1.1 LLM Provider
-`SPEC.md` names Gemini; the implementation uses **NVIDIA NIM** through its OpenAI-compatible API (`backend/app/llm_client.py`, `openai` SDK). Text extraction and schema mapping use `NIM_TEXT_MODEL`; scanned invoices use `NIM_VISION_MODEL`. Every call requests strict `json_schema` structured output built by `json_schema.strict_json_schema()`, which marks every field required (nullable where allowed) so the model cannot silently omit `line_items` or `po_number`. Only `llm_client.py` talks to the provider, so swapping providers touches one file.
+The project's primary LLM provider is **NVIDIA NIM**, accessed through its OpenAI-compatible API (`backend/app/llm_client.py`, `openai` SDK). Text extraction and schema mapping use `NIM_TEXT_MODEL`; scanned invoices use `NIM_VISION_MODEL`. Every call requests strict `json_schema` structured output built by `json_schema.strict_json_schema()`, which marks every field required (nullable where allowed) so the model cannot silently omit `line_items` or `po_number`. Only `llm_client.py` talks to the provider, so swapping providers touches one file.
 
 ## 2. System Topology
 

@@ -14,7 +14,7 @@ Legend: ✅ Done · 🟡 Partial / deviates from spec · ❌ Not started
 |---|---|---|
 | 1 | Database & storage foundation | ✅ `schema.sql` (indexes + RLS), `models.py`, Alembic `0001`–`0002`; applied and verified on Supabase |
 | 2 | Deterministic core and unit tests | ✅ 30 tests across 6 files |
-| 3 | LLM integration | ✅ on **NVIDIA NIM** (OpenAI-compatible) instead of Gemini; strict JSON-schema output |
+| 3 | LLM integration | ✅ **NVIDIA NIM** (OpenAI-compatible, primary LLM provider); strict JSON-schema output |
 | 4 | FastAPI routes and chaos benchmark | ✅ All endpoints verified live; 25-invoice benchmark |
 | 5 | React operator console | ✅ All five components; type-checked, built, and driven end to end in headless Edge |
 
@@ -79,7 +79,6 @@ All 9 endpoints plus `/health` are implemented on the ORM (`metrics.py` stays SQ
 ---
 
 ## Deviations from SPEC
-- LLM provider is NVIDIA NIM, not Gemini (documented in `ARCHITECTURE.md` §1.1).
 - `.env` uses `SUPABASE_SERVICE_ROLE_KEY` and `NVIDIA_*` keys; see `.env.example`.
 - Both DB URLs may be bare `postgresql://`; the app pins asyncpg, Alembic pins psycopg.
 

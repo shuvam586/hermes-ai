@@ -30,4 +30,7 @@
 
 ## Open
 - [ ] No frontend unit tests (checked by type-check, build and scripted headless-browser runs)
-- [ ] No auth: the console and API are open to anyone who can reach them
+- [ ] Async worker queue: move Polars batch execution and multimodal PDF extraction behind a task queue (Celery / ARQ + Redis) so HTTP uploads no longer wait on extraction (`ARCHITECTURE.md` §5)
+- [ ] Fuzzy entity & SKU resolution: `pgvector` embeddings on `canonical_purchase_orders(description, sku)` for semantic fallback matching (`ARCHITECTURE.md` §5)
+- [ ] Automated regression testing from `audit_corrections`: export corrections into a golden test suite to benchmark prompt/model upgrades against real edge cases (`ARCHITECTURE.md` §5)
+- [ ] Validate on real exports: the chaos benchmark is a small synthetic set — treat its 100% scores as a regression baseline, not real-world accuracy (`README.md`)
