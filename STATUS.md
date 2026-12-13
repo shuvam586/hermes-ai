@@ -1,6 +1,6 @@
 # HermesRecon AI — Implementation Status
 
-_Updated 2026-12-13. `pytest backend/tests`: **30 passed** on Python 3.12 and 3.14. The API has been run end to end against the live Supabase project and NVIDIA NIM, and the full chaos benchmark passed 25/25 invoices with 100% mapping, value, drift and discrepancy accuracy, on both the raw-SQL and the ORM routes (results in `README.md`)._
+_Updated 2026-12-13. `pytest backend/tests`: **30 passed** on Python 3.12 and 3.14; `npm test` in `frontend/`: **42 passed**. The API has been run end to end against the live Supabase project and NVIDIA NIM, and the full chaos benchmark passed 25/25 invoices with 100% mapping, value, drift and discrepancy accuracy, on both the raw-SQL and the ORM routes (results in `README.md`)._
 
 **Overall: SPEC §6–7 is complete, backend and React console, except where noted.**
 
@@ -16,7 +16,7 @@ Legend: ✅ Done · 🟡 Partial / deviates from spec · ❌ Not started
 | 2 | Deterministic core and unit tests | ✅ 30 tests across 6 files |
 | 3 | LLM integration | ✅ **NVIDIA NIM** (OpenAI-compatible, primary LLM provider); strict JSON-schema output |
 | 4 | FastAPI routes and chaos benchmark | ✅ All endpoints verified live; 25-invoice benchmark |
-| 5 | React operator console | ✅ All five components; type-checked, built, and driven end to end in headless Edge |
+| 5 | React operator console | ✅ All five spec components plus supporting components; type-checked, built, driven end to end in headless Edge, and unit-tested (42 Vitest tests) |
 
 ---
 
@@ -35,6 +35,7 @@ Legend: ✅ Done · 🟡 Partial / deviates from spec · ❌ Not started
 ### Step 3 — Compiler & Execution: ✅
 - Polars expressions with `strict=False`. Numerics stay `pl.Decimal(38, 9)` and are rounded to the DB scale with Python `ROUND_HALF_UP` (Polars alone rounds half-to-even). Values too large for their NUMERIC column are invalid rows.
 - Approve deactivates the old spec, inserts `version = max + 1`, executes, and upserts on `(client_id, po_number, sku)`.
+- Connection handling: `pool_recycle=240`, and the DB connection is released (`release_connection`) before Storage/LLM calls, since the pooler path drops connections idle 5–7 min.
 
 ### Step 4 — Drift Detection & Self-Healing: ✅
 - Structural: Jaccard ≥ 0.60 against the client's active specs, with missing/new columns and `difflib` `rename_candidates`.
@@ -58,7 +59,7 @@ Legend: ✅ Done · 🟡 Partial / deviates from spec · ❌ Not started
 - **DriftDiffModal:** drift summary (missing/new columns, rename hints, failing values), side-by-side v1 → patch diff, patched preview, *Approve Patch & Replay Batch*, or *Edit in Mapping Studio*.
 - **InvoiceQueue:** status filters and discrepancy badges. **InvoiceReviewer:** signed-URL PDF iframe beside editable fields, error banners, flagged fields, live arithmetic checks, per-field "error is on the document" toggle, approve/reject.
 - **OpsMetricsBar:** the four spec KPIs, polled every 10 s.
-- Not covered: frontend unit tests and authentication.
+- Frontend unit tests: 42 Vitest + Testing Library tests (`npm test` in `frontend/`). Not covered: authentication.
 
 ### Step 7.2 — Chaos Benchmark: ✅
 - `generate_chaos.py`: 5 ERP files (legacy CSV, SAP XLSX in grams, nested JSON, month-2 structural drift, month-3 semantic drift) and 25 invoices (15 clean, 10 failures) in 3 layouts, 3 scanned.
@@ -69,12 +70,12 @@ Legend: ✅ Done · 🟡 Partial / deviates from spec · ❌ Not started
 
 ## API (SPEC §7)
 
-All 9 endpoints plus `/health` are implemented on the ORM (`metrics.py` stays SQL for its aggregates) and were exercised live.
+All 9 endpoints plus `/health` are implemented on the ORM (`metrics.py` stays SQL for its aggregates) and were exercised live. Beyond the SPEC §7 contract, the console is served by `GET`/`POST /clients`, `GET /onboarding/batches/{id}`, the file profile + invalid rows returned by spec preview, and the `?client_id=` filter on the invoice list (full current list in `README.md`).
 
 | Endpoint | Note |
 |---|---|
 | `POST /invoices/{id}/resolve` | Diffs header and line-item fields; replaces stored line items; `document_error_fields` marks fixes to errors on the document itself |
-| `GET /metrics/summary` | Batch P50/P95 from stored `compile_ms` (request time reported separately); extraction accuracy counts only `EXTRACTION_ERROR` corrections |
+| `GET /metrics/summary` | Aggregates across **all** clients (not client-scoped). Batch P50/P95 from stored `compile_ms` (request time reported separately); extraction accuracy counts only `EXTRACTION_ERROR` corrections |
 
 ---
 
@@ -83,5 +84,4 @@ All 9 endpoints plus `/health` are implemented on the ORM (`metrics.py` stays SQ
 - Both DB URLs may be bare `postgresql://`; the app pins asyncpg, Alembic pins psycopg.
 
 ## Next Steps
-1. Authentication for the console and API.
-2. Frontend unit/component tests.
+Remaining work is tracked in `TODO.md` only: validate on real exports, a regression suite from `audit_corrections`, an async worker queue, and fuzzy SKU resolution.

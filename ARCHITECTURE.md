@@ -70,18 +70,18 @@ Passing raw client spreadsheets into an LLM context window fails on large files 
 * **Column Summary:** For each column, Polars computes `inferred_dtype`, `null_pct`, `unique_count`, and up to 5 stratified non-null sample values.
 
 ### 3.2 Constrained Transformation DSL & Compiler (`schemas.py` & `compiler.py`)
-Rather than allowing an LLM to generate arbitrary Python code (`eval`/`exec` security risk and syntax fragility), the LLM outputs a declarative JSON rulebook constrained by Pydantic discriminated unions:
+Rather than allowing an LLM to generate arbitrary Python code (`eval`/`exec` security risk and syntax fragility), the LLM outputs a declarative JSON rulebook constrained by a single Pydantic `TransformOp` model (one `op` name with optional `factor`/`format`, not a discriminated union):
 
 ```json
 {
-  "po_number": { "source_col": "EBELN", "transforms": ["trim", "uppercase"] },
+  "po_number": { "source_col": "EBELN", "transforms": [{ "op": "trim" }, { "op": "uppercase" }] },
   "ordered_qty": {
     "source_col": "MENGE_GRAMS",
-    "transforms": ["to_decimal", { "op": "multiply", "factor": 0.001 }]
+    "transforms": [{ "op": "to_decimal" }, { "op": "multiply", "factor": 0.001 }]
   },
   "unit_price": {
     "source_col": "NETPR",
-    "transforms": ["strip_currency", "remove_commas", "to_decimal"]
+    "transforms": [{ "op": "strip_currency" }, { "op": "remove_commas" }, { "op": "to_decimal" }]
   },
   "expected_delivery_date": {
     "source_col": "EINDT",

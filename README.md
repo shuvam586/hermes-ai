@@ -66,12 +66,13 @@ npm run dev                       # http://localhost:5173
 | `GET` | `/invoices` | List invoices, optionally `?client_id=` and `?status=` |
 | `GET` | `/invoices/{id}` | Invoice detail, line items and a 1-hour signed PDF URL |
 | `POST` | `/invoices/{id}/resolve` | Operator decision with corrections; field diffs go to `audit_corrections`, tagged `DOCUMENT_ERROR` for paths listed in `document_error_fields`, else `EXTRACTION_ERROR`; PO status is refreshed |
-| `GET` | `/metrics/summary` | Auto-approval rate, compiled batch latency P50/P95, drift recoveries, extraction accuracy (misreads only) |
+| `GET` | `/metrics/summary` | Auto-approval rate, compiled batch latency P50/P95, drift recoveries, extraction accuracy (misreads only) — aggregated across all clients |
 
 ## Tests and benchmark
 
 ```bash
-pytest backend/tests                              # unit tests, no network needed
+pytest backend/tests                              # backend unit tests, no network needed
+cd frontend && npm test                           # frontend unit/component tests (Vitest)
 python -m backend.scripts.generate_chaos          # 5 ERP files + 25 invoice PDFs + ground truth
 python -m backend.scripts.run_benchmark           # needs the API running on :8000
 ```

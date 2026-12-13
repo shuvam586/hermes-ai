@@ -89,7 +89,7 @@ uvicorn[standard]>=0.32.0
 python-multipart>=0.0.12
 pydantic>=2.9.0
 pydantic-settings>=2.6.0
-polars>=1.14.0
+polars>=2.2.0
 fastexcel>=0.12.0
 openpyxl>=3.1.5
 sqlalchemy[asyncio]>=2.0.36
@@ -111,7 +111,7 @@ pytest-asyncio>=0.24.0
 ## 4. Supabase Configuration & Database Schema
 
 ### 4.1 Environment & Connection Notes
-Create a `.env` file in `backend/`:
+Create a `.env` file in the repo root (the API and scripts are run from there; see `README.md`):
 ```env
 SUPABASE_URL=https://<your-project-ref>.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=<your-service-role-key>
@@ -175,6 +175,7 @@ CREATE TABLE ingestion_batches (
     rows_total INT DEFAULT 0,
     rows_loaded INT DEFAULT 0,
     execution_ms INT,
+    compile_ms NUMERIC(10, 2),          -- deterministic profile + Polars compile time only (migration 0002)
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -244,6 +245,8 @@ CREATE TABLE audit_corrections (
     extracted_value JSONB,
     corrected_value JSONB,
     reviewer_note TEXT,
+    correction_type TEXT NOT NULL DEFAULT 'EXTRACTION_ERROR'
+        CHECK (correction_type IN ('EXTRACTION_ERROR', 'DOCUMENT_ERROR')),  -- migration 0002
     corrected_at TIMESTAMPTZ DEFAULT NOW()
 );
 ```
@@ -269,15 +272,23 @@ hermesrecon-ai/
 │   │   ├── drift_detector.py       # Structural (Jaccard) & semantic (null-spike) drift checks
 │   │   ├── extractor.py            # PyMuPDF text/vision router + NVIDIA NIM invoice extraction
 │   │   ├── reconciler.py           # Pure Python Decimal & SQL 3-way reconciliation rules
+│   │   ├── llm_client.py           # NVIDIA NIM client (OpenAI-compatible, strict JSON-schema output)
+│   │   ├── json_schema.py          # Strict JSON-schema generation for LLM structured output
+│   │   ├── corrections.py          # Operator-resolve diffing / correction tagging
+│   │   ├── po_status.py            # PO line status recomputation from approved quantities
 │   │   └── routes/
+│   │       ├── clients.py          # List/create clients (beyond the §7 contract)
 │   │       ├── onboarding.py       # Upload ERP, preview spec, approve v1/v2, replay batch
 │   │       ├── invoices.py         # Upload PDF, list queue, get signed URL, resolve overrides
 │   │       └── metrics.py          # Ops KPIs (auto-approval %, batch latency, drift recoveries)
 │   ├── scripts/
-│   │   ├── generate_chaos.py       # Generates 4 dirty ERP formats, drift mutations, 25 PDFs
+│   │   ├── generate_chaos.py       # Generates 5 dirty ERP formats (incl. semantic drift), 25 PDFs
 │   │   └── run_benchmark.py        # End-to-end evaluation printing precision/recall & latency
 │   ├── tests/
 │   │   ├── test_compiler.py
+│   │   ├── test_profiler.py
+│   │   ├── test_json_schema.py
+│   │   ├── test_corrections.py
 │   │   ├── test_drift.py
 │   │   └── test_reconciler.py
 │   └── requirements.txt
@@ -291,9 +302,10 @@ hermesrecon-ai/
 │   │   │   ├── InvoiceReviewer.tsx # Split-screen PDF iframe + editable form & error flags
 │   │   │   └── OpsMetricsBar.tsx   # Live telemetry KPI cards
 │   │   ├── App.tsx
-│   │   └── main.tsx
+│   │   ├── main.tsx
+│   │   └── *.test.{ts,tsx}       # Vitest + Testing Library (npm test)
 │   ├── package.json
-│   └── tailwind.config.js
+│   └── src/index.css          # Tailwind CSS 4 (via @tailwindcss/vite; no tailwind.config.js)
 ├── ARCHITECTURE.md
 └── README.md
 ```
@@ -437,7 +449,9 @@ Write two standalone CLI scripts to generate verifiable portfolio metrics:
 | `GET` | `/invoices` | List invoices filterable by status (`AUTO_APPROVED`, `NEEDS_REVIEW`, `APPROVED`) |
 | `GET` | `/invoices/{id}` | Fetch invoice details, `discrepancies`, `raw_extraction`, and a 1-hour Supabase Storage `signed_url` |
 | `POST` | `/invoices/{id}/resolve` | Submit human-corrected fields, log field diffs to `audit_corrections`, mark `APPROVED` or `REJECTED` |
-| `GET` | `/metrics/summary` | Return aggregate operational KPIs for the dashboard telemetry bar |
+| `GET` | `/metrics/summary` | Return aggregate operational KPIs (across all clients) for the dashboard telemetry bar |
+
+Beyond this contract, the implementation also serves `GET /health`, `GET`/`POST /clients`, and `GET /onboarding/batches/{id}` (see `README.md` for the full current endpoint list).
 
 ---
 
