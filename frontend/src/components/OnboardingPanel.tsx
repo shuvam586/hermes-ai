@@ -8,7 +8,7 @@ import type { DriftInput } from "./DriftDiffModal";
 import { FileDrop } from "./FileDrop";
 import { MappingStudio } from "./MappingStudio";
 import type { StudioInput } from "./MappingStudio";
-import { Badge, Button, EmptyState, ErrorNote, Spinner, StatusBadge, useLoader, useToast } from "./ui";
+import { EmptyState, ErrorNote, Spinner, StatusBadge, useLoader, useToast } from "./ui";
 
 export function OnboardingPanel({ clientId, onChanged }: { clientId: string; onChanged: () => void }) {
   const notify = useToast();
@@ -100,15 +100,12 @@ export function OnboardingPanel({ clientId, onChanged }: { clientId: string; onC
         busy={uploading}
         busyLabel="Uploading, profiling and matching against known specs… (a new format asks the LLM for a draft, ~10 s)"
         title="Upload an ERP purchase-order export"
-        hint="CSV, XLSX or JSON. Known header sets run the compiled spec with no LLM call; new or drifted ones open for review."
+        hint="CSV, XLSX or JSON. Known formats run the compiled spec with no LLM call; new or drifted ones open for review."
       />
 
       <div className="card overflow-hidden">
-        <div className="flex items-center justify-between border-b border-zinc-200 px-4 py-2.5">
+        <div className="border-b border-zinc-200 px-4 py-3">
           <h2 className="text-sm font-semibold text-zinc-800">Ingestion batches</h2>
-          <Button variant="ghost" onClick={() => void reload()} icon={<RefreshCw className="size-3.5" />}>
-            Refresh
-          </Button>
         </div>
         {error ? (
           <div className="p-4">
@@ -128,7 +125,6 @@ export function OnboardingPanel({ clientId, onChanged }: { clientId: string; onC
                 <tr>
                   <th className="th">File</th>
                   <th className="th">Status</th>
-                  <th className="th">Detail</th>
                   <th className="th text-right">Rows</th>
                   <th className="th text-right">Compile</th>
                   <th className="th text-right">Request</th>
@@ -147,19 +143,14 @@ export function OnboardingPanel({ clientId, onChanged }: { clientId: string; onC
                       {b.original_filename}
                     </td>
                     <td className="td">
-                      <StatusBadge status={b.status} />
-                    </td>
-                    <td className="td text-xs text-zinc-500">
-                      {b.drift_report ? (
-                        <span className="flex items-center gap-1">
-                          <Badge tone={b.status === "DRIFT_QUARANTINED" ? "red" : "neutral"}>{b.drift_report.drift_type.toLowerCase()} drift</Badge>
-                          {b.status === "COMPLETED" && <span>recovered</span>}
-                        </span>
-                      ) : b.status === "PENDING_MAPPING" ? (
-                        "awaiting mapping review"
-                      ) : (
-                        ""
-                      )}
+                      <span className="flex items-center gap-2">
+                        <StatusBadge status={b.status} />
+                        {b.drift_report && (
+                          <span className="text-xs text-zinc-500">
+                            {b.drift_report.drift_type.toLowerCase()} drift{b.status === "COMPLETED" && ", recovered"}
+                          </span>
+                        )}
+                      </span>
                     </td>
                     <td className="td text-right">
                       {b.status === "COMPLETED" ? `${b.rows_loaded}/${b.rows_total}` : (b.rows_total ?? "—")}

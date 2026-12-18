@@ -289,7 +289,7 @@ export function InvoiceReviewer({
   return (
     <div className="fixed inset-0 z-40 flex flex-col bg-zinc-100">
       {/* Top bar */}
-      <div className="flex items-center gap-3 border-b border-zinc-200 bg-white px-4 py-2.5">
+      <div className="flex items-center gap-3 border-b border-zinc-200 bg-surface px-4 py-2.5">
         <FileWarning className="size-5 text-zinc-400" />
         <div className="min-w-0">
           <h2 className="truncate text-sm font-semibold text-zinc-900">
@@ -328,7 +328,7 @@ export function InvoiceReviewer({
           </div>
 
           {/* Right: review form */}
-          <div className="flex min-h-0 flex-col bg-white">
+          <div className="flex min-h-0 flex-col bg-surface">
             <div className="min-h-0 flex-1 space-y-5 overflow-auto p-5">
               {inv.discrepancies.length > 0 ? (
                 <div className="space-y-2">

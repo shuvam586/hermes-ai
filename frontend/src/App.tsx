@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { Building2, FileSpreadsheet, Plus, Receipt, ScrollText } from "lucide-react";
+import { Building2, FileSpreadsheet, Moon, Plus, Receipt, ScrollText, Sun } from "lucide-react";
 import { api } from "./api/client";
 import type { Client } from "./api/types";
 import { InvoiceQueue } from "./components/InvoiceQueue";
 import { OnboardingPanel } from "./components/OnboardingPanel";
 import { OpsMetricsBar } from "./components/OpsMetricsBar";
-import { Button, ErrorNote, Modal, Spinner, useLoader, useToast } from "./components/ui";
+import { Button, ErrorNote, Modal, Spinner, useLoader, useTheme, useToast } from "./components/ui";
 
 const CLIENT_KEY = "hermesrecon.clientId";
 type Tab = "onboarding" | "invoices";
@@ -73,6 +73,7 @@ export default function App() {
   const [creating, setCreating] = useState(false);
   const [metricsKey, setMetricsKey] = useState(0);
   const bumpMetrics = () => setMetricsKey((k) => k + 1);
+  const { theme, toggle: toggleTheme } = useTheme();
 
   // Fall back to the most recent client if the stored one no longer exists
   useEffect(() => {
@@ -88,10 +89,10 @@ export default function App() {
 
   return (
     <div className="min-h-full">
-      <header className="border-b border-zinc-200 bg-white">
+      <header className="border-b border-zinc-200 bg-surface">
         <div className="mx-auto flex max-w-[1500px] items-center gap-4 px-6 py-3">
           <div className="flex items-center gap-2">
-            <div className="rounded-md bg-zinc-900 p-1.5 text-white">
+            <div className="rounded-md bg-zinc-900 p-1.5 text-surface">
               <ScrollText className="size-4" />
             </div>
             <div>
@@ -100,7 +101,7 @@ export default function App() {
             </div>
           </div>
 
-          <nav className="ml-6 flex gap-1">
+          <nav className="ml-6 flex gap-1" aria-label="Sections">
             {(
               [
                 ["onboarding", "ERP onboarding", <FileSpreadsheet key="i" className="size-4" />],
@@ -110,6 +111,7 @@ export default function App() {
               <button
                 key={key}
                 onClick={() => setTab(key)}
+                aria-current={tab === key ? "page" : undefined}
                 className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition ${
                   tab === key ? "bg-zinc-100 text-zinc-900" : "text-zinc-500 hover:text-zinc-800"
                 }`}
@@ -121,9 +123,8 @@ export default function App() {
           </nav>
 
           <div className="ml-auto flex items-center gap-2">
-            <Building2 className="size-4 text-zinc-400" />
             <select
-              className="input w-64 py-1"
+              className="input w-auto max-w-sm min-w-56 py-1"
               value={clientId ?? ""}
               onChange={(e) => setClientId(e.target.value)}
               disabled={!clients?.length}
@@ -139,6 +140,14 @@ export default function App() {
             <Button onClick={() => setCreating(true)} icon={<Plus className="size-4" />}>
               Client
             </Button>
+            <Button
+              variant="ghost"
+              className="px-2"
+              onClick={toggleTheme}
+              aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+              title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+              icon={theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
+            />
           </div>
         </div>
       </header>

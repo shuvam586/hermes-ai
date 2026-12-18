@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-18T09:28:47.911Z",
+        "reason": "Incumbent typeface of the operator console; polish preserves it. A typeface change belongs to a redesign."
+      }
+    ]
+  }
+}

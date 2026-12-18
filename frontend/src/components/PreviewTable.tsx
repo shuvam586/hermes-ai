@@ -36,7 +36,7 @@ export function PreviewTable({
                 <b>{w.target_field}</b>: {w.failed_count} value{w.failed_count === 1 ? "" : "s"} in <code className="font-mono">{w.source_col}</code> failed
                 to convert, e.g.{" "}
                 {w.sample_failed_values.slice(0, 3).map((v, i) => (
-                  <code key={i} className="mr-1 rounded bg-white px-1 font-mono ring-1 ring-amber-200">
+                  <code key={i} className="mr-1 rounded bg-surface px-1 font-mono ring-1 ring-amber-200">
                     {v}
                   </code>
                 ))}
@@ -57,7 +57,7 @@ export function PreviewTable({
               ))}
             </tr>
           </thead>
-          <tbody className="divide-y divide-zinc-100 bg-white">
+          <tbody className="divide-y divide-zinc-100 bg-surface">
             {all.length === 0 && (
               <tr>
                 <td colSpan={CANONICAL_FIELDS.length} className="td py-6 text-center text-zinc-500">

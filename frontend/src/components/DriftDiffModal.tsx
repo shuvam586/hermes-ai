@@ -85,7 +85,7 @@ function DriftSummary({ drift }: { drift: DriftReport }) {
           <p className="mt-1 flex flex-wrap items-center gap-1 text-xs text-red-700">
             Failing values:
             {f.sample_raw_values.map((v, i) => (
-              <code key={i} className="rounded bg-white px-1 font-mono ring-1 ring-red-200">
+              <code key={i} className="rounded bg-surface px-1 font-mono ring-1 ring-red-200">
                 {v}
               </code>
             ))}
@@ -113,10 +113,13 @@ export function DriftDiffModal({
   const [warnings, setWarnings] = useState<CoercionWarning[]>(input.warnings ?? []);
   const [loadingPreview, setLoadingPreview] = useState(true);
   const [previewError, setPreviewError] = useState<unknown>(null);
+  const [previewAttempt, setPreviewAttempt] = useState(0);
   const [approving, setApproving] = useState(false);
 
   useEffect(() => {
     let live = true;
+    setLoadingPreview(true);
+    setPreviewError(null);
     api
       .previewSpec(input.batchId, input.draftSpec)
       .then((res) => {
@@ -130,7 +133,7 @@ export function DriftDiffModal({
     return () => {
       live = false;
     };
-  }, [input.batchId, input.draftSpec]);
+  }, [input.batchId, input.draftSpec, previewAttempt]);
 
   const diffs = diffSpecs(input.existingSpec, input.draftSpec);
   const changedCount = diffs.filter((d) => d.sourceChanged || d.transformsChanged || d.constantChanged).length;
@@ -219,7 +222,11 @@ export function DriftDiffModal({
 
         <div>
           <h3 className="mb-2 text-xs font-semibold tracking-wide text-zinc-500 uppercase">Patched spec on this batch · first 20 rows</h3>
-          <ErrorNote error={previewError} />
+          <ErrorNote
+            error={previewError}
+            title={rows.length ? "Couldn't re-run the preview; rows below are from the upload" : "Couldn't run the preview"}
+            onRetry={() => setPreviewAttempt((n) => n + 1)}
+          />
           <PreviewTable rows={rows} invalidRows={invalidRows} warnings={warnings} loading={loadingPreview} />
         </div>
       </div>

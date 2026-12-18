@@ -79,7 +79,7 @@ function SourceColumns({
                   active
                     ? "border-indigo-400 bg-indigo-50"
                     : used.length
-                      ? "border-zinc-200 bg-white hover:border-zinc-300"
+                      ? "border-zinc-200 bg-surface hover:border-zinc-300"
                       : "border-dashed border-zinc-200 bg-zinc-50/60 hover:border-zinc-300"
                 }`}
                 title={`Samples:\n${c.sample_values.join("\n")}`}
@@ -196,7 +196,7 @@ function FieldEditor({
             {mapping.transforms.map((t, i) => (
               <div key={i} className="flex items-center gap-1">
                 {i > 0 && <ArrowRight className="size-3 text-zinc-300" />}
-                <div className="group flex items-center gap-1 rounded-md border border-zinc-200 bg-white py-0.5 pr-0.5 pl-1 text-xs shadow-xs">
+                <div className="group flex items-center gap-1 rounded-md border border-zinc-200 bg-surface py-0.5 pr-0.5 pl-1 text-xs shadow-xs">
                   <button
                     className="w-2 text-zinc-400 opacity-0 group-hover:opacity-100 hover:text-zinc-700 disabled:invisible"
                     title="Move earlier"
@@ -408,7 +408,7 @@ export function MappingStudio({
             {profile ? <SourceColumns profile={profile} usage={usage} focus={focus} onFocus={setFocus} /> : <Spinner label="Profiling file…" />}
           </div>
           <div className="min-h-0 overflow-auto">
-            <div className="sticky top-0 z-10 grid grid-cols-[150px_220px_1fr] gap-3 border-b border-zinc-200 bg-white/95 px-4 py-2 text-xs font-semibold tracking-wide text-zinc-500 uppercase backdrop-blur">
+            <div className="sticky top-0 z-10 grid grid-cols-[150px_220px_1fr] gap-3 border-b border-zinc-200 bg-surface/95 px-4 py-2 text-xs font-semibold tracking-wide text-zinc-500 uppercase backdrop-blur">
               <span>Target field</span>
               <span>Source</span>
               <span>Transforms (run left to right)</span>
@@ -431,7 +431,7 @@ export function MappingStudio({
             {previewing && <RefreshCw className="size-3.5 animate-spin text-zinc-400" />}
             <span className="ml-auto text-xs text-zinc-400">{CANONICAL_FIELDS.filter((f) => f.required).length} required fields marked *</span>
           </div>
-          <ErrorNote error={previewError} />
+          <ErrorNote error={previewError} title="Preview failed; it re-runs on your next edit" />
           <PreviewTable rows={rows} invalidRows={invalidRows} warnings={warnings} loading={previewing} />
         </div>
       </div>

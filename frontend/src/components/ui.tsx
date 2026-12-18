@@ -7,9 +7,9 @@ import { AlertTriangle, CheckCircle2, Loader2, X, XCircle } from "lucide-react";
 type Variant = "primary" | "secondary" | "danger" | "ghost";
 
 const VARIANTS: Record<Variant, string> = {
-  primary: "bg-indigo-600 text-white hover:bg-indigo-500 disabled:bg-indigo-300",
-  secondary: "border border-zinc-300 bg-white text-zinc-800 hover:bg-zinc-50 disabled:text-zinc-400",
-  danger: "bg-red-600 text-white hover:bg-red-500 disabled:bg-red-300",
+  primary: "bg-accent text-white hover:bg-accent-hover disabled:bg-accent/40",
+  secondary: "border border-zinc-300 bg-surface text-zinc-800 hover:bg-zinc-50 disabled:text-zinc-400",
+  danger: "bg-danger text-white hover:bg-danger-hover disabled:bg-danger/40",
   ghost: "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 disabled:text-zinc-300",
 };
 
@@ -93,12 +93,26 @@ export function EmptyState({ icon, title, children }: { icon: ReactNode; title: 
   );
 }
 
-export function ErrorNote({ error }: { error: unknown }) {
+export function ErrorNote({ error, title, onRetry }: { error: unknown; title?: string; onRetry?: () => void }) {
   if (!error) return null;
+  const message = error instanceof Error ? error.message : String(error);
   return (
-    <div className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+    <div role="alert" className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
       <XCircle className="mt-0.5 size-4 shrink-0" />
-      <span>{error instanceof Error ? error.message : String(error)}</span>
+      <span className="min-w-0 flex-1">
+        {title ? (
+          <>
+            <span className="font-medium">{title}</span> · {message}
+          </>
+        ) : (
+          message
+        )}
+      </span>
+      {onRetry && (
+        <button onClick={onRetry} className="shrink-0 rounded font-medium underline underline-offset-2 hover:text-red-800">
+          Retry
+        </button>
+      )}
     </div>
   );
 }
@@ -131,11 +145,11 @@ export function Modal({
 
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-zinc-900/40 p-4 backdrop-blur-[1px]">
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/45 p-4">
       <div
         role="dialog"
         aria-modal="true"
-        className={`flex max-h-[92vh] w-full flex-col overflow-hidden rounded-xl bg-white shadow-2xl ${wide ? "max-w-[1400px]" : "max-w-3xl"}`}
+        className={`flex max-h-[92vh] w-full flex-col overflow-hidden rounded-xl bg-surface shadow-2xl ${wide ? "max-w-[1400px]" : "max-w-3xl"}`}
       >
         <div className="flex items-start justify-between gap-4 border-b border-zinc-200 px-5 py-3.5">
           <div className="min-w-0">
@@ -182,7 +196,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-96 flex-col gap-2">
         {toasts.map((t) => (
-          <div key={t.id} className="pointer-events-auto flex gap-3 rounded-lg border border-zinc-200 bg-white p-3 shadow-lg">
+          <div key={t.id} className="pointer-events-auto flex gap-3 rounded-lg border border-zinc-200 bg-surface p-3 shadow-lg">
             {icon[t.tone]}
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium text-zinc-900">{t.title}</p>
@@ -202,6 +216,36 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   );
 }
 
+// ---------------- Theme ----------------
+
+const THEME_KEY = "hermesrecon.theme";
+type Theme = "light" | "dark";
+
+/** Light/dark theme on <html data-theme>. Follows the OS until the user picks one. */
+export function useTheme() {
+  const [theme, setTheme] = useState<Theme>(() => (document.documentElement.dataset.theme === "dark" ? "dark" : "light"));
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const follow = (e: MediaQueryListEvent) => !localStorage.getItem(THEME_KEY) && setTheme(e.matches ? "dark" : "light");
+    media.addEventListener("change", follow);
+    return () => media.removeEventListener("change", follow);
+  }, []);
+
+  const toggle = () =>
+    setTheme((t) => {
+      const next = t === "dark" ? "light" : "dark";
+      localStorage.setItem(THEME_KEY, next);
+      return next;
+    });
+
+  return { theme, toggle };
+}
+
 // ---------------- Data hook ----------------
 
 /** Loads data, optionally re-polling; `reload` refetches on demand. */
@@ -211,20 +255,27 @@ export function useLoader<T>(load: () => Promise<T>, deps: unknown[], pollMs?: n
   const [loading, setLoading] = useState(true);
   const loadRef = useRef(load);
   loadRef.current = load;
+  // Bumped whenever deps change, so a slow response for old deps (e.g. the previous
+  // filter) can't land after, and overwrite, the response for the current ones.
+  const generation = useRef(0);
 
   const reload = useCallback(async () => {
+    const gen = generation.current;
     try {
       const result = await loadRef.current();
+      if (gen !== generation.current) return;
       setData(result);
       setError(null);
     } catch (e) {
+      if (gen !== generation.current) return;
       setError(e);
     } finally {
-      setLoading(false);
+      if (gen === generation.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    generation.current += 1;
     setLoading(true);
     void reload();
     if (!pollMs) return;

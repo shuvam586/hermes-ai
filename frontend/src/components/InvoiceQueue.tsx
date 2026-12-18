@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { ChevronRight, FileText, RefreshCw } from "lucide-react";
+import { ChevronRight, FileText } from "lucide-react";
 import { api } from "../api/client";
 import type { Discrepancy, InvoiceStatus, InvoiceSummary } from "../api/types";
 import { money, ms, relativeTime, toNumber } from "../lib/format";
 import { FileDrop } from "./FileDrop";
 import { InvoiceReviewer } from "./InvoiceReviewer";
-import { Badge, Button, EmptyState, ErrorNote, Spinner, StatusBadge, useLoader, useToast } from "./ui";
+import { Badge, EmptyState, ErrorNote, Spinner, StatusBadge, useLoader, useToast } from "./ui";
 
 const FILTERS: { label: string; status?: InvoiceStatus }[] = [
   { label: "Needs review", status: "NEEDS_REVIEW" },
@@ -78,7 +78,7 @@ export function InvoiceQueue({ clientId, onChanged }: { clientId: string; onChan
         busy={uploading}
         busyLabel="Extracting and reconciling… (scanned PDFs use the vision model and can take 20–30 s)"
         title="Upload a vendor invoice PDF"
-        hint="Digital or scanned. Extracted, then checked against canonical POs: math, duplicates, PO and SKU, price variance, cumulative quantity."
+        hint="Digital or scanned. Checked against canonical POs for math, duplicates, PO and SKU, price variance and cumulative quantity."
       />
 
       <div className="card overflow-hidden">
@@ -87,16 +87,14 @@ export function InvoiceQueue({ clientId, onChanged }: { clientId: string; onChan
             <button
               key={f.label}
               onClick={() => setFilter(i)}
+              aria-pressed={i === filter}
               className={`rounded-md px-2.5 py-1 text-sm font-medium transition ${
-                i === filter ? "bg-zinc-900 text-white" : "text-zinc-600 hover:bg-zinc-100"
+                i === filter ? "bg-zinc-900 text-surface" : "text-zinc-600 hover:bg-zinc-100"
               }`}
             >
               {f.label}
             </button>
           ))}
-          <Button variant="ghost" className="ml-auto" onClick={() => void reload()} icon={<RefreshCw className="size-3.5" />}>
-            Refresh
-          </Button>
         </div>
         {error ? (
           <div className="p-4">
@@ -106,7 +104,7 @@ export function InvoiceQueue({ clientId, onChanged }: { clientId: string; onChan
         {loading && !invoices ? (
           <Spinner />
         ) : invoices && invoices.length === 0 ? (
-          <EmptyState icon={<FileText className="size-10" />} title={`No ${FILTERS[filter].label.toLowerCase()} invoices`}>
+          <EmptyState icon={<FileText className="size-10" />} title={status ? `No ${FILTERS[filter].label.toLowerCase()} invoices` : "No invoices yet"}>
             {status === "NEEDS_REVIEW" ? "Nothing waiting for a human. Every recent invoice reconciled cleanly." : "Upload a PDF above."}
           </EmptyState>
         ) : (

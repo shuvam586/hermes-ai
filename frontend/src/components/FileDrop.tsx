@@ -42,12 +42,10 @@ export function FileDrop({
         if (file && !inactive) onFile(file);
       }}
       className={`flex items-center gap-3 rounded-lg border-2 border-dashed px-4 py-3 transition ${
-        inactive ? "cursor-not-allowed border-zinc-200 bg-zinc-50" : over ? "cursor-copy border-indigo-400 bg-indigo-50" : "cursor-pointer border-zinc-300 bg-white hover:border-indigo-300"
+        inactive ? "cursor-not-allowed border-zinc-200 bg-zinc-50" : over ? "cursor-copy border-indigo-400 bg-indigo-50" : "cursor-pointer border-zinc-300 bg-surface hover:border-indigo-300"
       }`}
     >
-      <div className="rounded-md bg-indigo-50 p-2 text-indigo-600">
-        {busy ? <Loader2 className="size-5 animate-spin" /> : <UploadCloud className="size-5" />}
-      </div>
+      {busy ? <Loader2 className="size-5 shrink-0 animate-spin text-indigo-600" /> : <UploadCloud className="size-5 shrink-0 text-indigo-600" />}
       <div className="min-w-0">
         <p className="text-sm font-medium text-zinc-800">{busy ? busyLabel : title}</p>
         <p className="text-xs text-zinc-500">{hint}</p>
