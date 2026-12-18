@@ -1,10 +1,10 @@
-# Architecture & Design Decisions — HermesRecon AI
+# Architecture & Design Decisions — Hermes AI
 
 ## 1. Design Philosophy: Hybrid Deterministic + Probabilistic Engineering
 
 A common failure mode in enterprise AI prototypes is asking an LLM to act as both a parser and a business-rule engine—leading to silent arithmetic hallucinations, high per-row inference costs, and non-reproducible pipelines.
 
-**HermesRecon AI** enforces a strict architectural boundary between **probabilistic inference** and **deterministic execution**:
+**Hermes AI** enforces a strict architectural boundary between **probabilistic inference** and **deterministic execution**:
 
 1. **LLMs are only used for structural ambiguity:**
    * Inferring schema mappings and data-cleaning rules from compact statistical column profiles (cold start or schema drift).
@@ -94,7 +94,7 @@ Rather than allowing an LLM to generate arbitrary Python code (`eval`/`exec` sec
 * **Non-Crashing Coercion (`strict=False`):** All numeric and date casts run with `strict=False`. Malformed cells become `null` rather than raising runtime exceptions, allowing the pipeline to quantify exact row-level failure rates and isolate bad records without halting clean rows.
 
 ### 3.3 Two-Tier Schema Drift Detector (`drift_detector.py`)
-Upstream client exports evolve silently. HermesRecon AI guards against both structural and semantic mutations:
+Upstream client exports evolve silently. Hermes AI guards against both structural and semantic mutations:
 
 1. **Structural Drift (Pre-Execution):**
    * Triggered when `(client_id, header_fingerprint)` misses in `mapping_specs`, but the incoming header set has **Jaccard similarity $\ge 0.60$** against an active spec for that client (e.g., 1–2 columns were renamed or added).

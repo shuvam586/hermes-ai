@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     )
 
     # App
-    APP_NAME: str = "HermesRecon AI"
+    APP_NAME: str = "Hermes AI"
     ENV: str = "dev"
 
     # Supabase Postgres

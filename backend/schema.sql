@@ -1,4 +1,4 @@
--- HermesRecon AI: PostgreSQL schema (Supabase)
+-- Hermes AI: PostgreSQL schema (Supabase)
 -- Run in the Supabase SQL Editor. Financial and quantity fields use NUMERIC, never floating point.
 
 -- 1. Clients (multi-tenant ERP onboarding)

@@ -1,4 +1,4 @@
-# HermesRecon AI — Implementation Status
+# Hermes AI — Implementation Status
 
 _Updated 2026-12-13. `pytest backend/tests`: **30 passed** on Python 3.12 and 3.14; `npm test` in `frontend/`: **42 passed**. The API has been run end to end against the live Supabase project and NVIDIA NIM, and the full chaos benchmark passed 25/25 invoices with 100% mapping, value, drift and discrepancy accuracy, on both the raw-SQL and the ORM routes (results in `README.md`)._
 

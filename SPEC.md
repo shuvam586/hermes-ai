@@ -1,11 +1,11 @@
-# HermesRecon AI — Technical Specification & Implementation Guide
+# Hermes AI — Technical Specification & Implementation Guide
 
 ## 1. Overview & Problem Statement
-**HermesRecon AI** is an adaptive data onboarding and invoice reconciliation engine designed to automate messy enterprise ingestion and financial auditing.
+**Hermes AI** is an adaptive data onboarding and invoice reconciliation engine designed to automate messy enterprise ingestion and financial auditing.
 
 In real-world enterprise deployments, data integration stalls because every customer exports Purchase Orders (POs) from different legacy ERPs (SAP, Tally, NetSuite, custom spreadsheets) with cryptic headers, mixed date formats, and inconsistent units, while vendors submit PDF invoices across dozens of disparate templates.
 
-HermesRecon AI solves both problems in a unified pipeline:
+Hermes AI solves both problems in a unified pipeline:
 1. **Zero-Config Customer Data Onboarding:** Profiles arbitrary client ERP exports (`.csv`, `.xlsx`, `.json`), infers canonical schema mappings and cleaning rules via NVIDIA NIM structured outputs (strict JSON schema), and compiles human-approved mappings into versioned, deterministic Polars pipelines that execute recurring batches in milliseconds with zero LLM overhead.
 2. **Automated Drift Detection & Self-Healing:** Detects structural or semantic upstream schema drift (renamed columns, shifted date formats, null spikes), quarantines broken batches in Supabase Storage, and generates targeted `v2` schema patches for one-click operator recovery.
 3. **3-Way Invoice Reconciliation:** Parses digital and scanned vendor PDFs via hybrid text/vision extraction and cross-checks them against normalized Purchase Orders using deterministic Python (`Decimal`) and SQL rules to catch arithmetic errors, duplicates, overbilling, and price variances before routing exceptions to a split-screen React operator console.
@@ -256,7 +256,7 @@ CREATE TABLE audit_corrections (
 ## 5. Repository Structure
 
 ```text
-hermesrecon-ai/
+hermes-ai/
 ├── backend/
 │   ├── app/
 │   │   ├── __init__.py

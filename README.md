@@ -1,4 +1,4 @@
-# HermesRecon AI
+# Hermes AI
 
 Adaptive ERP onboarding and 3-way invoice reconciliation. An LLM drafts schema mappings and reads vendor PDFs; everything after that (recurring batch execution, drift checks, arithmetic and PO matching) is deterministic Python and SQL.
 

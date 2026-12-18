@@ -218,7 +218,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
 // ---------------- Theme ----------------
 
-const THEME_KEY = "hermesrecon.theme";
+const THEME_KEY = "hermes.theme";
 type Theme = "light" | "dark";
 
 /** Light/dark theme on <html data-theme>. Follows the OS until the user picks one. */

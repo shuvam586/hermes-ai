@@ -12,7 +12,7 @@ The primary user is a **forward-deployed engineer (FDE)** onboarding a new custo
 The product is a resume project. The people who need to be convinced are a **hiring panel watching a live demo or walkthrough video** (recruiters and engineers). Within a few minutes, the console must read as a real operations tool used at a customer site.
 
 ## Product Purpose
-HermesRecon AI turns messy customer data into trustworthy reconciled records without per-customer integration code:
+Hermes AI turns messy customer data into trustworthy reconciled records without per-customer integration code:
 - **ERP onboarding:** profile any CSV, XLSX or JSON PO export, have an LLM draft a mapping in a constrained transform DSL, approve it once, then run every later batch through compiled Polars expressions with no LLM call.
 - **Drift self-healing:** renamed columns (structural drift) and silent format changes (semantic drift) quarantine the batch; the LLM drafts a patch for one-click approval and replay.
 - **Invoice 3-way reconciliation:** vendor PDFs (digital or scanned) are deduplicated by hash, extracted, and checked against canonical POs with exact decimal math across 9 discrepancy codes.

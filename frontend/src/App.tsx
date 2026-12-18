@@ -7,7 +7,7 @@ import { OnboardingPanel } from "./components/OnboardingPanel";
 import { OpsMetricsBar } from "./components/OpsMetricsBar";
 import { Button, ErrorNote, Modal, Spinner, useLoader, useTheme, useToast } from "./components/ui";
 
-const CLIENT_KEY = "hermesrecon.clientId";
+const CLIENT_KEY = "hermes.clientId";
 type Tab = "onboarding" | "invoices";
 
 function NewClientModal({ onClose, onCreated }: { onClose: () => void; onCreated: (c: Client) => void }) {
@@ -96,7 +96,7 @@ export default function App() {
               <ScrollText className="size-4" />
             </div>
             <div>
-              <p className="text-sm leading-tight font-semibold text-zinc-900">HermesRecon</p>
+              <p className="text-sm leading-tight font-semibold text-zinc-900">Hermes</p>
               <p className="text-[11px] leading-tight text-zinc-500">Onboarding &amp; reconciliation console</p>
             </div>
           </div>

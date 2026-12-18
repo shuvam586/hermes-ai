@@ -140,7 +140,7 @@ async def run_benchmark(repeats: int, cleanup_client: bool = True) -> dict:
     gt = json.loads((CHAOS_DIR / "ground_truth.json").read_text(encoding="utf-8"))
     client_id = await _create_client()
     run_tag = uuid4().hex
-    print(f"\n=== HermesRecon AI End-to-End Benchmark (client_id={client_id}) ===\n")
+    print(f"\n=== Hermes AI End-to-End Benchmark (client_id={client_id}) ===\n")
     report: dict = {"client_id": client_id}
 
     async with httpx.AsyncClient(base_url=BASE_URL, timeout=300.0) as http:
