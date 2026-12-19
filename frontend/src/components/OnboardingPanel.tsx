@@ -1,14 +1,15 @@
 import { useState } from "react";
 import { ChevronRight, Database, RefreshCw } from "lucide-react";
-import { api } from "../api/client";
-import type { Batch, UploadResult } from "../api/types";
+import { api, waitUntilProcessed } from "../api";
+import type { Batch, BatchDetail } from "../api";
 import { ms, relativeTime } from "../lib/format";
 import { DriftDiffModal } from "./DriftDiffModal";
 import type { DriftInput } from "./DriftDiffModal";
 import { FileDrop } from "./FileDrop";
 import { MappingStudio } from "./MappingStudio";
 import type { StudioInput } from "./MappingStudio";
-import { EmptyState, ErrorNote, Spinner, StatusBadge, useLoader, useToast } from "./ui";
+import { PreviewTable } from "./PreviewTable";
+import { EmptyState, ErrorNote, Modal, Spinner, StatusBadge, useLoader, useToast } from "./ui";
 
 export function OnboardingPanel({ clientId, onChanged }: { clientId: string; onChanged: () => void }) {
   const notify = useToast();
@@ -17,49 +18,55 @@ export function OnboardingPanel({ clientId, onChanged }: { clientId: string; onC
   const [studio, setStudio] = useState<StudioInput | null>(null);
   const [drift, setDrift] = useState<DriftInput | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
+  const [droppedOf, setDroppedOf] = useState<Batch | null>(null);
 
   const refresh = () => {
     void reload();
     onChanged();
   };
 
-  function handleUpload(result: UploadResult, filename: string) {
-    if (result.status === "COMPLETED") {
+  /** Follows a queued upload until the worker is done with it, then opens what it needs. */
+  async function track(batchId: string, filename: string) {
+    try {
+      const batch = await waitUntilProcessed(() => api.getBatch(batchId));
+      refresh();
+      finish(batch);
+    } catch (e) {
+      notify("error", `Lost track of ${filename}`, e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  function finish(batch: BatchDetail) {
+    if (batch.status === "COMPLETED") {
       notify(
         "success",
-        `Batch compiled with spec v${result.spec_version}`,
-        `${result.rows_loaded} of ${result.rows_total} rows loaded · ${ms(result.compile_ms)} compile, no LLM call.`,
+        `Batch compiled with spec v${batch.existing_spec_version ?? "?"}`,
+        `${batch.rows_loaded} of ${batch.rows_total} rows loaded · ${ms(batch.compile_ms)} compile, no LLM call.`,
       );
-    } else if (result.status === "PENDING_MAPPING") {
-      setStudio({
-        batchId: result.batch_id,
-        filename,
-        profile: result.profile,
-        spec: result.draft_spec,
-        previewRows: result.preview_rows,
-        warnings: result.coercion_warnings,
-        title: "New format: review the drafted mapping",
-      });
-    } else {
-      notify("warning", `${result.drift_report.drift_type === "STRUCTURAL" ? "Structural" : "Semantic"} drift detected`, "Batch quarantined. Review the proposed patch.");
+    } else if (batch.status === "FAILED") {
+      notify("error", `Processing ${batch.original_filename} failed`, batch.error ?? undefined);
+    } else if (batch.status === "PENDING_MAPPING" && batch.draft_spec) {
+      setStudio({ batchId: batch.id, filename: batch.original_filename, spec: batch.draft_spec, title: "New format: review the drafted mapping" });
+    } else if (batch.status === "DRIFT_QUARANTINED" && batch.drift_report && batch.draft_spec) {
+      notify("warning", `${batch.drift_report.drift_type === "STRUCTURAL" ? "Structural" : "Semantic"} drift detected`, "Batch quarantined. Review the proposed patch.");
       setDrift({
-        batchId: result.batch_id,
-        filename,
-        drift: result.drift_report,
-        existingSpec: result.existing_spec,
-        existingVersion: result.drift_report.matched_spec_version,
-        draftSpec: result.draft_spec,
-        previewRows: result.preview_rows,
-        warnings: result.coercion_warnings,
+        batchId: batch.id,
+        filename: batch.original_filename,
+        drift: batch.drift_report,
+        existingSpec: batch.existing_spec,
+        existingVersion: batch.existing_spec_version,
+        draftSpec: batch.draft_spec,
       });
     }
-    refresh();
   }
 
   async function upload(file: File) {
     setUploading(true);
     try {
-      handleUpload(await api.uploadErp(clientId, file), file.name);
+      const { batch_id } = await api.uploadErp(clientId, file);
+      notify("success", `Queued ${file.name}`, "A worker is processing it. It opens here when it's ready.");
+      refresh();
+      void track(batch_id, file.name);
     } catch (e) {
       notify("error", `Upload of ${file.name} failed`, e instanceof Error ? e.message : String(e));
     } finally {
@@ -150,10 +157,30 @@ export function OnboardingPanel({ clientId, onChanged }: { clientId: string; onC
                             {b.drift_report.drift_type.toLowerCase()} drift{b.status === "COMPLETED" && ", recovered"}
                           </span>
                         )}
+                        {b.error && b.status !== "COMPLETED" && (
+                          <span
+                            className={`max-w-80 truncate text-xs ${b.status === "FAILED" ? "text-red-700" : "text-amber-700"}`}
+                            title={b.error}
+                          >
+                            {b.error}
+                          </span>
+                        )}
                       </span>
                     </td>
                     <td className="td text-right">
                       {b.status === "COMPLETED" ? `${b.rows_loaded}/${b.rows_total}` : (b.rows_total ?? "—")}
+                      {b.status === "COMPLETED" && (b.rows_total ?? 0) > (b.rows_loaded ?? 0) && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDroppedOf(b);
+                          }}
+                          className="ml-2 rounded text-xs font-medium text-amber-700 underline underline-offset-2 hover:text-amber-800"
+                        >
+                          {(b.rows_total ?? 0) - (b.rows_loaded ?? 0)} dropped
+                        </button>
+                      )}
                     </td>
                     <td className="td text-right">{ms(b.compile_ms)}</td>
                     <td className="td text-right text-zinc-500">{ms(b.execution_ms)}</td>
@@ -178,6 +205,25 @@ export function OnboardingPanel({ clientId, onChanged }: { clientId: string; onC
             refresh();
           }}
         />
+      )}
+      {droppedOf && (
+        <Modal
+          open
+          wide
+          onClose={() => setDroppedOf(null)}
+          title={`Rows dropped from ${droppedOf.original_filename}`}
+          subtitle={`${(droppedOf.rows_total ?? 0) - (droppedOf.rows_loaded ?? 0)} of ${droppedOf.rows_total} rows weren't loaded: a required value was blank or couldn't be converted.${
+            (droppedOf.dropped_rows?.length ?? 0) < (droppedOf.rows_total ?? 0) - (droppedOf.rows_loaded ?? 0)
+              ? ` Showing the first ${droppedOf.dropped_rows?.length ?? 0}.`
+              : ""
+          }`}
+        >
+          {droppedOf.dropped_rows?.length ? (
+            <PreviewTable rows={[]} invalidRows={droppedOf.dropped_rows} warnings={[]} />
+          ) : (
+            <p className="text-sm text-zinc-500">This batch was loaded before dropped rows were kept.</p>
+          )}
+        </Modal>
       )}
       {drift && (
         <DriftDiffModal

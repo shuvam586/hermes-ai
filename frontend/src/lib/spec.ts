@@ -1,4 +1,4 @@
-import type { CanonicalField, ColumnMapping, MappingSpecPayload, TransformOp, TransformOpName } from "../api/types";
+import type { CanonicalField, ColumnMapping, MappingSpecPayload, TransformOp, TransformOpName } from "../api";
 
 export interface FieldMeta {
   field: CanonicalField;

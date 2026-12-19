@@ -1,5 +1,5 @@
 import { AlertTriangle } from "lucide-react";
-import type { CanonicalField, CoercionWarning, PreviewRow } from "../api/types";
+import type { CanonicalField, CoercionWarning, PreviewRow } from "../api";
 import { cellText, money, qty } from "../lib/format";
 import { CANONICAL_FIELDS } from "../lib/spec";
 

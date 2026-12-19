@@ -1,5 +1,8 @@
 """
-End-to-end benchmark against a running API (uvicorn backend.app.main:app --port 8000).
+End-to-end benchmark against a running API and worker:
+
+    uvicorn backend.app.main:app --port 8000
+    arq backend.app.worker.WorkerSettings
 
 Run from the repo root:  python -m backend.scripts.run_benchmark [--repeats N]
 
@@ -13,7 +16,8 @@ Reports:
   * Canonical value accuracy  - loaded qty / price / date vs ground truth, per cell
   * Drift detection & recovery rate (structural + semantic)
   * Invoice status precision / recall, and per-code precision / recall
-  * P50 / P95 latency: deterministic compile (profile + Polars) and full request
+  * P50 / P95 latency: deterministic compile (profile + Polars) and full upload
+    round trip (upload, queue, worker, polled until done)
 """
 import argparse
 import asyncio
@@ -27,12 +31,14 @@ from uuid import uuid4
 import httpx
 from sqlalchemy import text
 
-from backend.app.db import AsyncSessionLocal, engine
-from backend.app.storage import storage_service
+from backend.app.config import AsyncSessionLocal, engine, storage_service
 
 BASE_URL = "http://127.0.0.1:8000"
 CHAOS_DIR = Path(__file__).resolve().parent / "chaos_data"
 REPORT_PATH = Path(__file__).resolve().parent / "benchmark_report.json"
+
+IN_FLIGHT = ("QUEUED", "PROCESSING")
+POLL_INTERVAL_S = 0.25
 
 # Tracks the active run's client so main() can clean it up even if the run fails.
 _ACTIVE_CLIENT_ID: str | None = None
@@ -49,6 +55,59 @@ def _pct(values: list[float], q: float) -> float:
 
 def _ratio(num: int, den: int) -> float:
     return round(num / den * 100, 1) if den else 0.0
+
+
+async def _poll(http: httpx.AsyncClient, path: str, timeout_s: float) -> dict:
+    deadline = time.monotonic() + timeout_s
+    while True:
+        res = await http.get(path)
+        res.raise_for_status()
+        row = res.json()
+        if row["status"] not in IN_FLIGHT:
+            return row
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"{path} still {row['status']} after {timeout_s:.0f} s; is the worker running?")
+        await asyncio.sleep(POLL_INTERVAL_S)
+
+
+async def _settle(http: httpx.AsyncClient, body: dict, timeout_s: float = 600) -> dict:
+    """Returns an upload response; if it was queued, the finished row's result instead."""
+    if body.get("status") != "QUEUED":
+        return body  # e.g. a deduplicated invoice
+    if "batch_id" in body:
+        b = await _poll(http, f"/onboarding/batches/{body['batch_id']}", timeout_s)
+        return {
+            "batch_id": b["id"],
+            "status": b["status"],
+            "draft_spec": b.get("draft_spec"),
+            "drift_report": b.get("drift_report"),
+            "existing_spec": b.get("existing_spec"),
+            "spec_version": b.get("existing_spec_version"),
+            "rows_total": b.get("rows_total"),
+            "rows_loaded": b.get("rows_loaded"),
+            "execution_ms": b.get("execution_ms"),
+            "compile_ms": b.get("compile_ms"),
+            "error": b.get("error"),
+        }
+    inv = await _poll(http, f"/invoices/{body['invoice_id']}", timeout_s)
+    return {
+        "invoice_id": inv["id"],
+        "status": inv["status"],
+        "extraction_mode": inv.get("extraction_mode"),
+        "invoice_number": inv.get("invoice_number"),
+        "po_number": inv.get("po_number"),
+        "total_amount": inv.get("total_amount"),
+        "discrepancies": inv.get("discrepancies") or [],
+        "processing_ms": inv.get("processing_ms"),
+        "error": inv.get("error"),
+    }
+
+
+async def api_upload(http: httpx.AsyncClient, route: str, client_id: str, filename: str, content: bytes, mime: str) -> dict:
+    res = await http.post(route, data={"client_id": client_id}, files={"file": (filename, content, mime)})
+    if res.status_code >= 400:
+        raise RuntimeError(f"{route} {filename}: HTTP {res.status_code} {res.text[:300]}")
+    return await _settle(http, res.json())
 
 
 async def _create_client() -> str:
@@ -91,7 +150,7 @@ async def _loaded_rows(client_id: str) -> dict[tuple[str, str], dict]:
     async with AsyncSessionLocal() as db:
         res = await db.execute(
             text("""
-                SELECT po_number, sku, ordered_qty, unit_price, expected_delivery_date
+                SELECT po_number, sku, ordered_qty, unit_price, expected_delivery_date, unit_of_measure
                 FROM canonical_purchase_orders WHERE client_id = :c
             """),
             {"c": client_id},
@@ -118,13 +177,15 @@ async def _correction_types(invoice_id: str) -> list[str]:
 
 
 async def _upload(http: httpx.AsyncClient, client_id: str, path: Path, mime: str) -> dict:
-    res = await http.post(
-        "/onboarding/upload",
-        data={"client_id": client_id},
-        files={"file": (path.name, path.read_bytes(), mime)},
-    )
-    res.raise_for_status()
-    return res.json()
+    return await api_upload(http, "/onboarding/upload", client_id, path.name, path.read_bytes(), mime)
+
+
+def _is_number(value: str) -> bool:
+    try:
+        Decimal(str(value).replace(",", ""))
+        return True
+    except Exception:
+        return False
 
 
 async def _approve(http: httpx.AsyncClient, body: dict) -> dict:
@@ -147,22 +208,29 @@ async def run_benchmark(repeats: int, cleanup_client: bool = True) -> dict:
         # ---------------- 1. Cold-start onboarding + mapping accuracy ----------------
         map_hits = map_total = 0
         mapping_detail = []
+        failed_erp: list[str] = []  # files that couldn't be onboarded; later stages skip them
         for item in gt["onboarding"]:
             path = CHAOS_DIR / "erp" / item["filename"]
-            body = await _upload(http, client_id, path, item["mime"])
-            if body["status"] != "PENDING_MAPPING":
-                raise SystemExit(f"{item['filename']}: expected PENDING_MAPPING, got {body['status']}")
+            map_total += len(item["expected_mapping"])
+            try:
+                body = await _upload(http, client_id, path, item["mime"])
+                if body["status"] != "PENDING_MAPPING":
+                    raise RuntimeError(f"expected PENDING_MAPPING, got {body['status']} {body.get('error') or ''}")
+                approved = await _approve(http, body)
+            except (RuntimeError, httpx.HTTPStatusError) as exc:
+                detail = exc.response.text[:200] if isinstance(exc, httpx.HTTPStatusError) else str(exc)
+                failed_erp.append(f"{item['filename']}: {detail}")
+                print(f"[FAILED   ] {item['filename']:<28} {detail}")
+                continue
 
             drafted = {m["target_field"]: m.get("source_col") for m in body["draft_spec"]["column_mappings"]}
             for target, expected_col in item["expected_mapping"].items():
                 got = drafted.get(target)
                 ok = (got or "").strip().lower() == expected_col.lower()
                 map_hits += ok
-                map_total += 1
                 if not ok:
                     mapping_detail.append(f"{item['filename']}: {target} -> {got!r} (expected {expected_col!r})")
 
-            approved = await _approve(http, body)
             warn = len(body.get("coercion_warnings") or [])
             print(
                 f"[ONBOARDED] {item['filename']:<28} rows_loaded={approved['rows_loaded']}/{approved['rows_total']} "
@@ -172,14 +240,16 @@ async def run_benchmark(repeats: int, cleanup_client: bool = True) -> dict:
         # ---------------- 2. Repeat batches: zero-LLM compiled execution latency ----------------
         compile_ms: list[float] = []
         request_ms: list[float] = []
-        for item in gt["onboarding"]:
+        onboarded = [i for i in gt["onboarding"] if not any(f.startswith(i["filename"] + ":") for f in failed_erp)]
+        for item in onboarded:
             path = CHAOS_DIR / "erp" / item["filename"]
             for _ in range(repeats):
                 t0 = time.perf_counter()
                 body = await _upload(http, client_id, path, item["mime"])
                 request_ms.append((time.perf_counter() - t0) * 1000)
                 if body["status"] != "COMPLETED":
-                    raise SystemExit(f"{item['filename']} repeat: expected COMPLETED, got {body['status']}")
+                    failed_erp.append(f"{item['filename']} repeat: got {body['status']}")
+                    break
                 compile_ms.append(float(body["compile_ms"]))
 
         # ---------------- 3. Canonical value accuracy ----------------
@@ -195,6 +265,8 @@ async def run_benchmark(repeats: int, cleanup_client: bool = True) -> dict:
                     exp["expected_delivery_date"],
                     row and row["expected_delivery_date"] and row["expected_delivery_date"].isoformat(),
                 ),
+                # A unit is a word like EA, KG or MTR; a number means it came from a quantity column
+                "unit_of_measure": (True, row and bool(row["unit_of_measure"]) and not _is_number(row["unit_of_measure"])),
             }
             for name, (want, got) in checks.items():
                 ok = got is not None and got == want
@@ -213,8 +285,12 @@ async def run_benchmark(repeats: int, cleanup_client: bool = True) -> dict:
             drift_caught += caught
             healed = {}
             if body["status"] == "DRIFT_QUARANTINED":
-                healed = await _approve(http, body)
-                if healed["rows_loaded"] == item["rows"]:
+                try:
+                    healed = await _approve(http, body)
+                except httpx.HTTPStatusError as exc:
+                    healed = {"error": exc.response.text[:200]}
+                    print(f"[DRIFT   ] {item['filename']}: patch refused: {healed['error']}")
+                if healed.get("rows_loaded") == item["rows"]:
                     drift_recovered += 1
             drift_detail.append({
                 "file": item["filename"], "expected": item["expected_drift_type"], "got": got_type,
@@ -236,19 +312,23 @@ async def run_benchmark(repeats: int, cleanup_client: bool = True) -> dict:
         first_upload: tuple[bytes, str, str] | None = None
         invoice_ids: list[tuple[str, str]] = []
 
+        failed_uploads: list[str] = []
         for item in gt["invoices"]:
             pdf = (CHAOS_DIR / "invoices" / item["filename"]).read_bytes() + trailer
-            res = await http.post(
-                "/invoices/upload",
-                data={"client_id": client_id},
-                files={"file": (item["filename"], pdf, "application/pdf")},
-            )
-            res.raise_for_status()
-            body = res.json()
-            if first_upload is None:
-                first_upload = (pdf, item["filename"], body["invoice_id"])
-            invoice_ids.append((item["filename"], body["invoice_id"]))
-            invoice_ms.append(float(body.get("processing_ms") or 0))
+            try:
+                body = await api_upload(http, "/invoices/upload", client_id, item["filename"], pdf, "application/pdf")
+            except RuntimeError as exc:
+                # The upload itself was refused (4xx/5xx); score it like a FAILED row
+                # instead of ending the run.
+                body = {"invoice_id": None, "status": "FAILED", "discrepancies": [], "error": str(exc)}
+            if body["status"] == "FAILED":
+                failed_uploads.append(f"{item['filename']}: {(body.get('error') or '')[:160]}")
+            if body.get("invoice_id"):
+                if first_upload is None:
+                    first_upload = (pdf, item["filename"], body["invoice_id"])
+                invoice_ids.append((item["filename"], body["invoice_id"]))
+            if body.get("processing_ms"):
+                invoice_ms.append(float(body["processing_ms"]))
 
             pred_status, exp_status = body["status"], item["expected_status"]
             pred_codes = {d["code"] for d in body.get("discrepancies", [])}
@@ -274,15 +354,21 @@ async def run_benchmark(repeats: int, cleanup_client: bool = True) -> dict:
                 f"pred={pred_status:<13} exp={exp_status:<13} codes={sorted(pred_codes)}"
             )
 
+        modes: dict[str, int] = {}
+        for i in invoice_detail:
+            modes[i["mode"] or "-"] = modes.get(i["mode"] or "-", 0) + 1
+
         # Exact re-upload of identical bytes must short-circuit on the file hash
-        pdf, fname, first_id = first_upload
-        res = await http.post(
-            "/invoices/upload", data={"client_id": client_id},
-            files={"file": (fname, pdf, "application/pdf")},
-        )
-        res.raise_for_status()
-        dedup = res.json()
-        idempotent = bool(dedup.get("deduplicated")) and dedup.get("invoice_id") == first_id
+        idempotent = False
+        if first_upload is not None:
+            pdf, fname, first_id = first_upload
+            res = await http.post(
+                "/invoices/upload", data={"client_id": client_id},
+                files={"file": (fname, pdf, "application/pdf")},
+            )
+            res.raise_for_status()
+            dedup = res.json()
+            idempotent = bool(dedup.get("deduplicated")) and dedup.get("invoice_id") == first_id
 
         # ---------------- 6. PO status transitions after the run ----------------
         po_status = await _po_status(client_id)
@@ -297,7 +383,9 @@ async def run_benchmark(repeats: int, cleanup_client: bool = True) -> dict:
         # ---------------- 7. Operator resolve: document error vs extraction error ----------------
         # Invoice 21's total is wrong on the PDF itself; approving it with the fix marked
         # as a document error must log DOCUMENT_ERROR and bill 20 more units on PO-1005.
-        target = next(i for i in invoice_ids if i[0].startswith("inv_21"))
+        target = next((i for i in invoice_ids if i[0].startswith("inv_21")), None)
+        if target is None:
+            raise SystemExit("inv_21 failed to process; cannot run the resolve check")
         detail = (await http.get(f"/invoices/{target[1]}")).json()
         corrected = detail["raw_extraction"]
         corrected["total_amount"] = str(Decimal(corrected["subtotal"]) + Decimal(corrected["tax_amount"]))
@@ -335,6 +423,9 @@ async def run_benchmark(repeats: int, cleanup_client: bool = True) -> dict:
         "code_precision_pct": _ratio(code_tp, code_tp + code_fp),
         "code_recall_pct": _ratio(code_tp, code_tp + code_fn),
         "exact_invoice_match": f"{sum(i['ok'] for i in invoice_detail)}/{len(invoice_detail)}",
+        "extraction_modes": modes,
+        "failed_invoices": failed_uploads,
+        "failed_erp_files": failed_erp,
         "hash_idempotency": idempotent,
         "po_status_accuracy": f"{po_hits}/{len(gt['expected_po_status'])}",
         "po_status_misses": po_detail,
@@ -360,14 +451,18 @@ async def run_benchmark(repeats: int, cleanup_client: bool = True) -> dict:
           f"(TP={tp} FP={fp} FN={fn} TN={tn})")
     print(f"Failure Code Precision / Recall      : {report['code_precision_pct']}% / {report['code_recall_pct']}%")
     print(f"Exact Invoice Matches (status+codes) : {report['exact_invoice_match']}")
+    print(f"Extraction Modes                     : {', '.join(f'{k} {v}' for k, v in sorted(modes.items()))}")
+    print(f"Failed Invoices / ERP Files          : {len(failed_uploads)} / {len(failed_erp)}")
     print(f"SHA-256 Re-upload Idempotency        : {'PASS' if idempotent else 'FAIL'}")
     print(f"PO Status Transitions                : {report['po_status_accuracy']} lines correct")
     print(f"Resolve as Document Error            : {'PASS' if resolve_ok else 'FAIL'} ({types}, PO-1005 -> {po_after})")
     print(f"Compiled Batch P50 / P95 ({lat['samples']} runs)   : {lat['compile_p50']} / {lat['compile_p95']} ms (profile + Polars only)")
-    print(f"Repeat Upload Request P50 / P95      : {lat['request_p50']} / {lat['request_p95']} ms (incl. storage + DB)")
+    print(f"Repeat Upload Round Trip P50 / P95   : {lat['request_p50']} / {lat['request_p95']} ms (upload, queue, worker, poll)")
     print(f"Invoice Processing P50 / P95         : {lat['invoice_p50']} / {lat['invoice_p95']} ms")
     for line in mapping_detail + value_detail + po_detail:
         print(f"  miss: {line}")
+    for line in failed_erp + failed_uploads:
+        print(f"  failed: {line}")
     print("=================================================================")
     REPORT_PATH.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
     print(f"Full report: {REPORT_PATH}\n")
@@ -391,8 +486,10 @@ async def main(repeats: int, keep_client: bool = False) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
+    parser.add_argument("--base-url", default=BASE_URL, help="API to benchmark (default %(default)s)")
     parser.add_argument("--repeats", type=int, default=7, help="repeat uploads per ERP file for latency")
     parser.add_argument("--keep-client", action="store_true",
                         help="keep the BENCH_* client and its data after the run (default: delete it)")
     args = parser.parse_args()
+    BASE_URL = args.base_url
     asyncio.run(main(args.repeats, keep_client=args.keep_client))

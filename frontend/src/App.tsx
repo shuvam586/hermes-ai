@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Building2, FileSpreadsheet, Moon, Plus, Receipt, ScrollText, Sun } from "lucide-react";
-import { api } from "./api/client";
-import type { Client } from "./api/types";
+import { api } from "./api";
+import type { Client } from "./api";
 import { InvoiceQueue } from "./components/InvoiceQueue";
 import { OnboardingPanel } from "./components/OnboardingPanel";
 import { OpsMetricsBar } from "./components/OpsMetricsBar";

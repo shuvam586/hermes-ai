@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { ChevronRight, FileText } from "lucide-react";
-import { api } from "../api/client";
-import type { Discrepancy, InvoiceStatus, InvoiceSummary } from "../api/types";
+import { api, waitUntilProcessed } from "../api";
+import { IN_FLIGHT } from "../api";
+import type { Discrepancy, InvoiceStatus, InvoiceSummary } from "../api";
 import { money, ms, relativeTime, toNumber } from "../lib/format";
 import { FileDrop } from "./FileDrop";
 import { InvoiceReviewer } from "./InvoiceReviewer";
@@ -25,6 +26,9 @@ export const CODE_LABEL: Record<Discrepancy["code"], string> = {
   UNKNOWN_SKU: "unknown SKU",
   PRICE_VARIANCE: "price variance",
   QTY_OVERBILL: "qty overbill",
+  CURRENCY_MISMATCH: "currency mismatch",
+  VENDOR_MISMATCH: "vendor mismatch",
+  PAGES_SKIPPED: "pages skipped",
 };
 
 export function DiscrepancyBadges({ discrepancies }: { discrepancies: Discrepancy[] }) {
@@ -42,6 +46,9 @@ export function DiscrepancyBadges({ discrepancies }: { discrepancies: Discrepanc
   );
 }
 
+/** Only extracted invoices open in the reviewer; queued and failed ones have nothing to show. */
+const reviewable = (inv: InvoiceSummary) => inv.status !== "FAILED" && !IN_FLIGHT.includes(inv.status);
+
 export function InvoiceQueue({ clientId, onChanged }: { clientId: string; onChanged: () => void }) {
   const notify = useToast();
   const [filter, setFilter] = useState(0);
@@ -50,16 +57,45 @@ export function InvoiceQueue({ clientId, onChanged }: { clientId: string; onChan
   const [uploading, setUploading] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
 
+  function announce(res: {
+    status: InvoiceStatus;
+    invoice_number?: string | null;
+    discrepancies?: Discrepancy[];
+    processing_ms?: number | null;
+    extraction_mode?: string | null;
+    error?: string | null;
+  }) {
+    if (res.status === "AUTO_APPROVED") {
+      const how = res.extraction_mode === "OCR" ? "OCR fallback" : res.extraction_mode ? `${res.extraction_mode.toLowerCase()} extraction` : "processed";
+      notify("success", `Invoice ${res.invoice_number ?? ""} auto-approved`, `0 discrepancies · ${how} in ${ms(res.processing_ms)}.`);
+    } else if (res.status === "FAILED") {
+      notify("error", "Invoice processing failed", res.error ?? undefined);
+    } else {
+      notify("warning", `Invoice ${res.invoice_number ?? ""} needs review`, (res.discrepancies ?? []).map((d) => CODE_LABEL[d.code]).join(", "));
+    }
+  }
+
+  /** Follows a queued upload until the worker is done with it, then announces the result. */
+  async function track(invoiceId: string, filename: string) {
+    try {
+      const inv = await waitUntilProcessed(() => api.getInvoice(invoiceId));
+      announce(inv);
+      void reload();
+      onChanged();
+    } catch (e) {
+      notify("error", `Lost track of ${filename}`, e instanceof Error ? e.message : String(e));
+    }
+  }
+
   async function upload(file: File) {
     setUploading(true);
     try {
       const res = await api.uploadInvoice(clientId, file);
       if (res.deduplicated) {
         notify("warning", "Already uploaded", `This exact file is invoice ${res.invoice_number ?? res.invoice_id} (${res.status.toLowerCase().replace("_", " ")}).`);
-      } else if (res.status === "AUTO_APPROVED") {
-        notify("success", `Invoice ${res.invoice_number ?? ""} auto-approved`, `0 discrepancies · ${res.extraction_mode?.toLowerCase()} extraction in ${ms(res.processing_ms)}.`);
       } else {
-        notify("warning", `Invoice ${res.invoice_number ?? ""} needs review`, res.discrepancies.map((d) => CODE_LABEL[d.code]).join(", "));
+        notify("success", `Queued ${file.name}`, "A worker is extracting and checking it.");
+        void track(res.invoice_id, file.name);
       }
       void reload();
       onChanged();
@@ -127,7 +163,11 @@ export function InvoiceQueue({ clientId, onChanged }: { clientId: string; onChan
                 {invoices?.map((inv: InvoiceSummary) => {
                   const conf = toNumber(inv.extraction_confidence);
                   return (
-                    <tr key={inv.id} onClick={() => setOpenId(inv.id)} className="cursor-pointer hover:bg-zinc-50">
+                    <tr
+                      key={inv.id}
+                      onClick={() => reviewable(inv) && setOpenId(inv.id)}
+                      className={reviewable(inv) ? "cursor-pointer hover:bg-zinc-50" : ""}
+                    >
                       <td className="td font-mono text-xs font-medium">{inv.invoice_number ?? <span className="text-red-500">missing</span>}</td>
                       <td className="td max-w-56 truncate" title={inv.vendor_name ?? ""}>
                         {inv.vendor_name ?? "—"}
@@ -141,12 +181,20 @@ export function InvoiceQueue({ clientId, onChanged }: { clientId: string; onChan
                         <StatusBadge status={inv.status} />
                       </td>
                       <td className="td">
-                        {inv.discrepancies.length ? <DiscrepancyBadges discrepancies={inv.discrepancies} /> : <span className="text-xs text-zinc-400">none</span>}
+                        {inv.status === "FAILED" ? (
+                          <span className="block max-w-72 truncate text-xs text-red-700" title={inv.error ?? ""}>
+                            {inv.error ?? "failed"}
+                          </span>
+                        ) : IN_FLIGHT.includes(inv.status) ? (
+                          <span className="text-xs text-zinc-400">waiting for worker</span>
+                        ) : inv.discrepancies.length ? (
+                          <DiscrepancyBadges discrepancies={inv.discrepancies} />
+                        ) : (
+                          <span className="text-xs text-zinc-400">none</span>
+                        )}
                       </td>
                       <td className="td text-right text-zinc-500">{relativeTime(inv.created_at)}</td>
-                      <td className="td text-zinc-400">
-                        <ChevronRight className="size-4" />
-                      </td>
+                      <td className="td text-zinc-400">{reviewable(inv) && <ChevronRight className="size-4" />}</td>
                     </tr>
                   );
                 })}

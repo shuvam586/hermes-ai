@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { AlertOctagon, AlertTriangle, Check, CheckCircle2, ExternalLink, FileWarning, Plus, Trash2, X, XCircle } from "lucide-react";
-import { api } from "../api/client";
-import type { Discrepancy, ExtractedInvoice, ExtractedLineItem, InvoiceDetail } from "../api/types";
+import { api } from "../api";
+import type { Discrepancy, ExtractedInvoice, ExtractedLineItem, InvoiceDetail } from "../api";
 import { money, toNumber } from "../lib/format";
 import { CODE_LABEL } from "./InvoiceQueue";
 import { Button, ErrorNote, Spinner, StatusBadge, useToast } from "./ui";
@@ -73,7 +73,7 @@ function fromForm(form: FormState, base: ExtractedInvoice): ExtractedInvoice {
   };
 }
 
-/** Same comparison as backend/app/corrections.py: numbers by value, text trimmed. */
+/** Same comparison as diff_extraction in backend/app/reconciler.py: numbers by value, text trimmed. */
 function differs(key: string, a: string, b: string) {
   if (NUMERIC.has(key)) {
     const x = toNumber(a);
@@ -298,6 +298,11 @@ export function InvoiceReviewer({
           {inv && (
             <p className="text-xs text-zinc-500">
               {money(inv.total_amount, inv.currency)} · extraction confidence {Math.round((toNumber(inv.extraction_confidence) ?? 0) * 100)}%
+              {inv.extraction_mode === "OCR" && (
+                <span className="text-amber-700">
+                  {" "}· read with local OCR (vision model unavailable), check figures against the PDF
+                </span>
+              )}
             </p>
           )}
         </div>

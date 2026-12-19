@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
-import type { CoercionWarning, PreviewRow } from "../api/types";
+import type { CoercionWarning, PreviewRow } from "../api";
 import { PreviewTable } from "./PreviewTable";
 
 const validRow: PreviewRow = {

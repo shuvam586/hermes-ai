@@ -23,3 +23,10 @@ frontend/dist/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Extraction regression: golden cases hold customer invoices; reports are per-run
+backend/goldens/
+backend/scripts/regression_report.json
+
+# Real-data validation: customer files and hand-filled answers (validate_real.py)
+validation/

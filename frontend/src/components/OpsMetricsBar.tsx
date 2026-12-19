@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { api } from "../api/client";
+import { api } from "../api";
 import { ms, pct } from "../lib/format";
 import { useLoader } from "./ui";
 

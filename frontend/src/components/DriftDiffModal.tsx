@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, GitCompareArrows, Pencil, PlayCircle } from "lucide-react";
-import { api } from "../api/client";
-import type { CoercionWarning, DriftReport, MappingSpecPayload, PreviewRow } from "../api/types";
+import { api, isSpecError } from "../api";
+import type { CoercionWarning, DriftReport, MappingSpecPayload, PreviewRow } from "../api";
 import { FIELD_META, cleanSpec, diffSpecs, transformLabel } from "../lib/spec";
 import type { MappingDiff } from "../lib/spec";
 import { PreviewTable } from "./PreviewTable";
@@ -113,6 +113,7 @@ export function DriftDiffModal({
   const [warnings, setWarnings] = useState<CoercionWarning[]>(input.warnings ?? []);
   const [loadingPreview, setLoadingPreview] = useState(true);
   const [previewError, setPreviewError] = useState<unknown>(null);
+  const [blocking, setBlocking] = useState<string[]>([]);
   const [previewAttempt, setPreviewAttempt] = useState(0);
   const [approving, setApproving] = useState(false);
 
@@ -127,6 +128,7 @@ export function DriftDiffModal({
         setRows(res.preview_rows);
         setInvalidRows(res.invalid_rows ?? []);
         setWarnings(res.coercion_warnings);
+        setBlocking(res.blocking_fields ?? []);
       })
       .catch((e) => live && setPreviewError(e))
       .finally(() => live && setLoadingPreview(false));
@@ -138,6 +140,7 @@ export function DriftDiffModal({
   const diffs = diffSpecs(input.existingSpec, input.draftSpec);
   const changedCount = diffs.filter((d) => d.sourceChanged || d.transformsChanged || d.constantChanged).length;
   const d = input.drift;
+  const specBroken = isSpecError(previewError);
 
   async function approve() {
     setApproving(true);
@@ -180,7 +183,13 @@ export function DriftDiffModal({
           <Button onClick={() => onEditInStudio(input.draftSpec)} icon={<Pencil className="size-4" />}>
             Edit in Mapping Studio
           </Button>
-          <Button variant="primary" onClick={approve} loading={approving} icon={<PlayCircle className="size-4" />}>
+          <Button
+            variant="primary"
+            onClick={approve}
+            loading={approving}
+            disabled={specBroken || blocking.length > 0}
+            icon={<PlayCircle className="size-4" />}
+          >
             Approve Patch &amp; Replay Batch
           </Button>
         </>
@@ -224,9 +233,21 @@ export function DriftDiffModal({
           <h3 className="mb-2 text-xs font-semibold tracking-wide text-zinc-500 uppercase">Patched spec on this batch · first 20 rows</h3>
           <ErrorNote
             error={previewError}
-            title={rows.length ? "Couldn't re-run the preview; rows below are from the upload" : "Couldn't run the preview"}
-            onRetry={() => setPreviewAttempt((n) => n + 1)}
+            title={
+              specBroken
+                ? "The patch can't run; edit it in Mapping Studio"
+                : rows.length
+                  ? "Couldn't re-run the preview; rows below are from the upload"
+                  : "Couldn't run the preview"
+            }
+            onRetry={specBroken ? undefined : () => setPreviewAttempt((n) => n + 1)}
           />
+          {!previewError && blocking.length > 0 && (
+            <ErrorNote
+              error={`${blocking.join(", ")}: over 5% of values still can't be converted.`}
+              title="The patch doesn't fix the drift; edit it in Mapping Studio"
+            />
+          )}
           <PreviewTable rows={rows} invalidRows={invalidRows} warnings={warnings} loading={loadingPreview} />
         </div>
       </div>

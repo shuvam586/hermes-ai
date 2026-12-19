@@ -63,6 +63,8 @@ const STATUS_TONE: Record<string, Tone> = {
   AUTO_APPROVED: "green",
   APPROVED: "green",
   PENDING_MAPPING: "indigo",
+  QUEUED: "neutral",
+  PROCESSING: "sky",
   NEEDS_REVIEW: "amber",
   DRIFT_QUARANTINED: "red",
   REJECTED: "red",

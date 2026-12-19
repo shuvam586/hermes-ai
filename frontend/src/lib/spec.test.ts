@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ColumnMapping, MappingSpecPayload, TransformOp, TransformOpName } from "../api/types";
+import type { ColumnMapping, MappingSpecPayload, TransformOp, TransformOpName } from "../api";
 import { CANONICAL_FIELDS, cleanSpec, describeMapping, diffSpecs, newTransform, normalizeSpec, transformLabel } from "./spec";
 
 function mapping(partial: Partial<ColumnMapping> & Pick<ColumnMapping, "target_field">): ColumnMapping {

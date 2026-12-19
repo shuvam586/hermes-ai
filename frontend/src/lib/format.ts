@@ -1,4 +1,4 @@
-import type { Num } from "../api/types";
+import type { Num } from "../api";
 
 /** Parses a backend decimal (string or number) without losing it to NaN. */
 export function toNumber(value: Num | null | undefined): number | null {

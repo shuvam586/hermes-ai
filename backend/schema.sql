@@ -1,5 +1,7 @@
--- Hermes AI: PostgreSQL schema (Supabase)
--- Run in the Supabase SQL Editor. Financial and quantity fields use NUMERIC, never floating point.
+-- Hermes AI: PostgreSQL schema (Supabase). The single source of truth for DDL.
+-- Run in the Supabase SQL Editor. Every statement is idempotent: re-running the file
+-- on an existing database is safe and brings an older one up to date (see the end).
+-- Financial and quantity fields use NUMERIC, never floating point.
 
 -- 1. Clients (multi-tenant ERP onboarding)
 CREATE TABLE IF NOT EXISTS clients (
@@ -29,13 +31,17 @@ CREATE TABLE IF NOT EXISTS ingestion_batches (
     spec_id UUID REFERENCES mapping_specs(id),
     storage_path TEXT NOT NULL,
     original_filename TEXT NOT NULL,
-    header_fingerprint TEXT NOT NULL,
+    header_fingerprint TEXT,            -- NULL until the file is profiled
     status TEXT CHECK (status IN (
+        'QUEUED',                       -- waiting for the arq worker
+        'PROCESSING',
         'PENDING_MAPPING',
         'DRIFT_QUARANTINED',
         'COMPLETED',
         'FAILED'
     )) NOT NULL,
+    error TEXT,                         -- why a FAILED batch failed
+    dropped_rows JSONB,                 -- up to 20 rows the load dropped (missing required values)
     drift_report JSONB,
     draft_spec JSONB,
     rows_total INT DEFAULT 0,
@@ -81,12 +87,17 @@ CREATE TABLE IF NOT EXISTS invoices (
     total_amount NUMERIC(12, 2),
     extraction_confidence NUMERIC(4, 3),
     status TEXT CHECK (status IN (
+        'QUEUED',
+        'PROCESSING',
         'AUTO_APPROVED',
         'NEEDS_REVIEW',
         'APPROVED',
-        'REJECTED'
+        'REJECTED',
+        'FAILED'
     )) NOT NULL,
-    raw_extraction JSONB NOT NULL,
+    raw_extraction JSONB,               -- NULL until extracted
+    error TEXT,                         -- why a FAILED invoice failed
+    extraction_mode TEXT CHECK (extraction_mode IN ('TEXT', 'VISION', 'OCR')),  -- how it was read; NULL until extracted
     discrepancies JSONB DEFAULT '[]'::jsonb,
     processing_ms INT,
     created_at TIMESTAMPTZ DEFAULT NOW()
@@ -100,7 +111,8 @@ CREATE TABLE IF NOT EXISTS invoice_line_items (
     description TEXT,
     qty NUMERIC(12, 3),
     unit_price NUMERIC(12, 2),
-    line_total NUMERIC(12, 2)
+    line_total NUMERIC(12, 2),
+    line_no INT                 -- position on the invoice, 0-based
 );
 
 -- 7. Human-in-the-loop audit corrections
@@ -146,3 +158,36 @@ ALTER TABLE canonical_purchase_orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE invoices                  ENABLE ROW LEVEL SECURITY;
 ALTER TABLE invoice_line_items        ENABLE ROW LEVEL SECURITY;
 ALTER TABLE audit_corrections         ENABLE ROW LEVEL SECURITY;
+
+-- Upgrades for databases created before the columns and statuses above existed
+-- (they replace the former Alembic migrations). No-ops on a fresh database.
+ALTER TABLE ingestion_batches ADD COLUMN IF NOT EXISTS error TEXT;
+ALTER TABLE ingestion_batches ADD COLUMN IF NOT EXISTS dropped_rows JSONB;
+ALTER TABLE ingestion_batches ADD COLUMN IF NOT EXISTS compile_ms NUMERIC(10, 2);
+ALTER TABLE ingestion_batches ALTER COLUMN header_fingerprint DROP NOT NULL;
+ALTER TABLE ingestion_batches DROP CONSTRAINT IF EXISTS ingestion_batches_status_check;
+ALTER TABLE ingestion_batches ADD CONSTRAINT ingestion_batches_status_check CHECK (status IN (
+    'QUEUED', 'PROCESSING', 'PENDING_MAPPING', 'DRIFT_QUARANTINED', 'COMPLETED', 'FAILED'));
+
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS error TEXT;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS extraction_mode TEXT;
+ALTER TABLE invoices ALTER COLUMN raw_extraction DROP NOT NULL;
+ALTER TABLE invoices DROP CONSTRAINT IF EXISTS invoices_status_check;
+ALTER TABLE invoices ADD CONSTRAINT invoices_status_check CHECK (status IN (
+    'QUEUED', 'PROCESSING', 'AUTO_APPROVED', 'NEEDS_REVIEW', 'APPROVED', 'REJECTED', 'FAILED'));
+ALTER TABLE invoices DROP CONSTRAINT IF EXISTS invoices_extraction_mode_check;
+ALTER TABLE invoices ADD CONSTRAINT invoices_extraction_mode_check
+    CHECK (extraction_mode IN ('TEXT', 'VISION', 'OCR'));
+
+ALTER TABLE invoice_line_items ADD COLUMN IF NOT EXISTS line_no INT;
+
+ALTER TABLE audit_corrections ADD COLUMN IF NOT EXISTS correction_type TEXT NOT NULL DEFAULT 'EXTRACTION_ERROR';
+ALTER TABLE audit_corrections DROP CONSTRAINT IF EXISTS audit_corrections_correction_type_check;
+ALTER TABLE audit_corrections ADD CONSTRAINT audit_corrections_correction_type_check
+    CHECK (correction_type IN ('EXTRACTION_ERROR', 'DOCUMENT_ERROR'));
+
+-- Optional cleanup on a database that had the removed fuzzy SKU matcher. Nothing
+-- reads these columns any more; uncomment to drop them (and pgvector, if unused):
+-- ALTER TABLE canonical_purchase_orders
+--     DROP COLUMN IF EXISTS embedding, DROP COLUMN IF EXISTS embedded_text, DROP COLUMN IF EXISTS embedding_model;
+-- DROP EXTENSION IF EXISTS vector;

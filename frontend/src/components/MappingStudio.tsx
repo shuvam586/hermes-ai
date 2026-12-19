@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ArrowRight, Hash, CalendarDays, Type, Shuffle, X, CheckCheck, RefreshCw } from "lucide-react";
-import { api } from "../api/client";
+import { api, isSpecError } from "../api";
 import type {
   ColumnMapping,
   ColumnProfile,
@@ -10,7 +10,7 @@ import type {
   MappingSpecPayload,
   PreviewRow,
   TransformOpName,
-} from "../api/types";
+} from "../api";
 import {
   CANONICAL_FIELDS,
   DATE_FORMAT_SUGGESTIONS,
@@ -300,6 +300,7 @@ export function MappingStudio({
   const [warnings, setWarnings] = useState<CoercionWarning[]>(input.warnings ?? []);
   const [previewing, setPreviewing] = useState(false);
   const [previewError, setPreviewError] = useState<unknown>(null);
+  const [blocking, setBlocking] = useState<string[]>([]);
   const [approving, setApproving] = useState(false);
   const [focus, setFocus] = useState<string | null>(null);
   const requestId = useRef(0);
@@ -316,6 +317,7 @@ export function MappingStudio({
         setRows(res.preview_rows);
         setInvalidRows(res.invalid_rows ?? []);
         setWarnings(res.coercion_warnings);
+        setBlocking(res.blocking_fields ?? []);
         setPreviewError(null);
       } catch (e) {
         if (id === requestId.current) setPreviewError(e);
@@ -338,6 +340,8 @@ export function MappingStudio({
     (m) => FIELD_META[m.target_field].required && !m.source_col && !m.constant_value,
   );
   const warningByField = new Map(warnings.map((w) => [w.target_field, w]));
+  // The server couldn't run this spec at all: approving would only be refused
+  const specBroken = isSpecError(previewError);
 
   const update = (i: number, m: ColumnMapping) =>
     setSpec((s) => ({ ...s, column_mappings: s.column_mappings.map((x, j) => (j === i ? m : x)) }));
@@ -389,7 +393,7 @@ export function MappingStudio({
             variant="primary"
             onClick={approve}
             loading={approving}
-            disabled={missingRequired.length > 0}
+            disabled={missingRequired.length > 0 || specBroken || blocking.length > 0}
             icon={<CheckCheck className="size-4" />}
           >
             Approve &amp; Compile Spec
@@ -431,7 +435,16 @@ export function MappingStudio({
             {previewing && <RefreshCw className="size-3.5 animate-spin text-zinc-400" />}
             <span className="ml-auto text-xs text-zinc-400">{CANONICAL_FIELDS.filter((f) => f.required).length} required fields marked *</span>
           </div>
-          <ErrorNote error={previewError} title="Preview failed; it re-runs on your next edit" />
+          <ErrorNote
+            error={previewError}
+            title={specBroken ? "Fix this field to approve" : "Preview failed; it re-runs on your next edit"}
+          />
+          {!previewError && blocking.length > 0 && (
+            <ErrorNote
+              error={`${blocking.join(", ")}: over 5% of values can't be converted. Adjust the transforms; the next upload would be quarantined as drift.`}
+              title="Fix before approving"
+            />
+          )}
           <PreviewTable rows={rows} invalidRows={invalidRows} warnings={warnings} loading={previewing} />
         </div>
       </div>

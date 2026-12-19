@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
-import type { MetricsSummary } from "../api/types";
+import type { MetricsSummary } from "../api";
 
-vi.mock("../api/client", () => ({
+vi.mock("../api", () => ({
   api: { metrics: vi.fn() },
 }));
 
-import { api } from "../api/client";
+import { api } from "../api";
 import { OpsMetricsBar } from "./OpsMetricsBar";
 
 const metricsMock = vi.mocked(api.metrics);

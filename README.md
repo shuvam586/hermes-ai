@@ -1,118 +1,145 @@
 # Hermes AI
 
-Adaptive ERP onboarding and 3-way invoice reconciliation. An LLM drafts schema mappings and reads vendor PDFs; everything after that (recurring batch execution, drift checks, arithmetic and PO matching) is deterministic Python and SQL.
+[![CI](https://github.com/shuvam586/hermes-recon-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/shuvam586/hermes-recon-ai/actions/workflows/ci.yml)
 
-- **Onboarding:** profile any CSV, XLSX or JSON PO export, let the LLM draft a mapping in a constrained transform DSL, approve it, and every later batch with the same headers runs through compiled Polars expressions with no LLM call.
-- **Drift self-healing:** renamed columns (structural drift) and silent format changes (semantic drift) quarantine the batch, and the LLM drafts a patched spec for one-click approval and replay.
-- **Invoice reconciliation:** PDFs are deduplicated by SHA-256, read through a text or vision path, and checked against canonical POs with `Decimal` math: line and total arithmetic, duplicates, unknown PO or SKU, closed POs, >2% price variance and cumulative over-billing across split shipments.
+Onboards purchase-order exports from any ERP and reconciles vendor invoices against them (3-way match), the way a forward-deployed engineer would set it up at a new customer.
 
-See `ARCHITECTURE.md` for design decisions and `SPEC.md` for the original specification. `STATUS.md` tracks what is built.
+**The core idea: the LLM drafts, code decides.** An LLM drafts the column mapping for a new export format and reads the fields off invoice PDFs. Everything after that is deterministic Python and SQL: the approved mapping is compiled to Polars and runs every later file with no LLM call, and every approve/reject decision is made by checks you can read and test.
+
+## Results
+
+Full end-to-end benchmark against the live stack (Supabase + Google Gemini), 2026-12-19, on a synthetic "chaos" dataset: 3 messy ERP formats, 2 drifted files and 26 invoices, 11 of them with planted errors and 3 scanned. Every upload went through the queue and the arq worker.
+
+| What's measured | Result |
+| :--- | :--- |
+| LLM mapping drafts vs ground truth | 25/25 fields |
+| Values loaded into Postgres (qty, price, date, unit) | 68/68 cells |
+| Format drift caught and recovered (renamed column, changed date format) | 2/2 |
+| Invoice errors flagged: precision / recall | 100% / 100% (11 caught, 0 false alarms) |
+| Invoices with exactly the right status and error codes | 26/26, scans included |
+| PO line status after all invoices (`OPEN` / `PARTIALLY_FULFILLED` / `CLOSED`) | 17/17 |
+| Repeat file through the compiled mapping (profile + Polars) | 18 ms P50, 26 ms P95 |
+| Invoice processing in the worker | 2.2 s P50, 2.9 s P95 |
+
+The same benchmark also scored 100% on NVIDIA NIM in three earlier runs (2026-12-13, on the 25 invoices it had then). The dataset is small and synthetic, so treat these as a regression baseline rather than real-world accuracy.
+
+**Scope:** a local tool for one operator onboarding a customer. There is no login or deployment packaging by design; every route is open, and CORS allows only the local console.
+
+## What's in it
+
+- **Onboarding without per-customer code.** A new CSV, XLSX or JSON export is profiled, and the LLM drafts a mapping in a small transform language (`trim`, `strip_currency`, `to_decimal`, `multiply`, `parse_date`, ...). An engineer reviews it in Mapping Studio with a live preview, approves it, and from then on files with those headers run through the compiled mapping in milliseconds.
+- **Drift handling.** A renamed column, or a silent format change such as dates switching from `10-Jan-27` to `2027-01-10`, quarantines the batch. The LLM drafts a patch, and the engineer approves it and replays the file. Approval is refused if the next upload would be flagged again.
+- **Invoice checks in exact `Decimal` arithmetic.** Line and total arithmetic, duplicates, unknown PO or SKU, closed POs, vendor and currency mismatch, price over the PO by more than 2%, and over-billing across split shipments. Checks for one PO take a Postgres advisory lock, so two invoices processed at once can't jointly over-bill it.
+- **Reading PDFs.** Text PDFs go to the text model and scans to a vision model. If the vision provider is down, the pages are read with local OCR (RapidOCR) instead, and the reviewer is told.
+- **Provider-agnostic LLM layer.** Google Gemini (default) or NVIDIA NIM behind one client (`LLM_PROVIDER`), both benchmarked. A provider outage is a config change.
+- **Corrections are logged.** When a reviewer edits an invoice, every changed field is written to `audit_corrections`, tagged as a misread (`EXTRACTION_ERROR`) or an error on the document itself (`DOCUMENT_ERROR`); the metrics bar turns that into field-level extraction accuracy.
+- **Worker queue.** Uploads return at once (`202 QUEUED`) and an arq worker on Redis does the processing. Failures are recorded on the row, and a failed invoice is processed again on re-upload.
+- **Operator console.** React app with Mapping Studio, a drift diff view, an invoice queue, a side-by-side PDF reviewer with editable fields, and a live metrics bar, in light and dark mode.
+
+## How it works
+
+```text
+ERP export ──► profile ──► known headers? ──yes──► compiled Polars mapping ──► drift check ──► canonical_purchase_orders
+                                │ no                                              │ drift
+                                ▼                                                 ▼
+                       LLM drafts mapping ──► engineer approves ◄────── LLM drafts patch
+
+Invoice PDF ──► SHA-256 dedup ──► text / vision / OCR extraction ──► reconciler (Decimal checks, PO lock)
+                                                                       ├─► AUTO_APPROVED ──► PO status updated
+                                                                       └─► NEEDS_REVIEW  ──► reviewer ──► audit_corrections
+```
+
+Both pipelines run in the worker: the upload route stores the file in Supabase Storage, creates the row as `QUEUED` and enqueues a job; the console polls the row until it leaves `QUEUED` / `PROCESSING`.
+
+### Design notes
+
+- **Profiles, not files, go to the LLM.** The profiler finds the real header row among the first 10 (legacy exports put report titles above it), fingerprints the headers (trimmed, lowercased, sorted, SHA-256) and reduces each column to its inferred type, null rate, distinct count and a few samples, including one of each value shape, so a rare second date format is visible. The fingerprint is the cache key for `mapping_specs`.
+- **A DSL instead of generated code.** The LLM returns a JSON spec of whitelisted operations, never Python. Each mapping compiles to one Polars expression. Every step first brings its input to the type it works on, and casts are `strict=False`, so a bad cell becomes null instead of an exception. Those nulls are counted and shown as coercion warnings.
+- **Exact numbers.** Polars works at `Decimal(38, 9)`. The final rounding to the database scale happens in Python with `ROUND_HALF_UP`, because Polars rounds half-to-even. Postgres stores `NUMERIC`, and the reconciler uses `Decimal` throughout.
+- **Two drift checks.** *Structural:* the fingerprint misses, but the headers have Jaccard similarity ≥ 0.60 with an active spec. The LLM patches that spec rather than starting over, with difflib rename hints. *Semantic:* the headers match, but the spec now fails to convert more than 5% of a monitored field's non-empty values. The upsert is skipped, and the batch is quarantined with the failing samples.
+- **Over-billing across invoices.** Quantity checks sum what earlier approved invoices billed for the same PO line. A `pg_advisory_xact_lock` per (client, PO) serialises the checks, so two concurrent invoices can't each miss the other.
+- **Guardrails.** Duplicate invoices are caught by file hash and by (vendor, invoice number). PDFs live in a private bucket behind 1-hour signed URLs. Row-level security is on with no policies, so only the API (as the `postgres` role) can read the data.
 
 ## Stack
 
-FastAPI, Pydantic v2, Polars, SQLAlchemy 2 (async, asyncpg), Alembic, Supabase Postgres + Storage, NVIDIA NIM (OpenAI-compatible API) for the LLM, PyMuPDF, reportlab. Operator console: React 19, TypeScript, Vite, Tailwind CSS 4, Lucide icons.
+FastAPI, Pydantic v2, Polars, SQLAlchemy 2 (async), Supabase Postgres + Storage, Google Gemini or NVIDIA NIM through the OpenAI SDK, PyMuPDF, RapidOCR, arq + Redis. Console: React 19, TypeScript, Vite, Tailwind CSS 4. CI: GitHub Actions.
 
-## Setup
+## Quick start
 
-Requires Python 3.11+ (tested on 3.12 and 3.14).
+Needs Python 3.11+, Node 20+, Redis, a Supabase project and a Gemini API key (free from Google AI Studio).
 
 ```bash
 python -m venv .venv
-.venv/Scripts/activate            # Windows; use .venv/bin/activate elsewhere
+.venv/Scripts/activate                       # Windows; .venv/bin/activate elsewhere
 pip install -r backend/requirements.txt
-cp .env.example .env              # then fill in the values
+cp .env.example .env                         # fill in Supabase and GEMINI_API_KEY
 ```
 
-In Supabase:
+In Supabase, create a **private** Storage bucket named `hermes-docs`, then paste `backend/schema.sql` into the SQL editor and run it. The file is idempotent: re-running it on an existing database is safe and adds anything an older database is missing.
 
-1. Create a **private** Storage bucket named `hermes-docs`.
-2. Create the schema, either way (both are idempotent):
-   ```bash
-   alembic -c backend/alembic.ini upgrade head
-   ```
-   or paste `backend/schema.sql` into the SQL editor (then `alembic -c backend/alembic.ini stamp head` if you want to use migrations later). Row-level security is enabled on every table with no policies, so client keys can read nothing; all traffic goes through the API, which connects as `postgres`.
-
-Run everything from the repo root, where `.env` lives.
-
-## Run
+Run the API, the worker and the console (from the repo root, where `.env` lives):
 
 ```bash
-uvicorn backend.app.main:app --port 8000
+uvicorn backend.app.main:app --port 8000     # /health checks every dependency, /docs has the API
+arq backend.app.worker.WorkerSettings        # processes queued uploads
+cd frontend && npm install && npm run dev    # http://localhost:5173
 ```
 
-`GET /health` checks Postgres, the bucket and both NIM models. Interactive docs are at `/docs`.
-
-Operator console (needs Node 20+; proxies `/api` to the API on :8000):
-
-```bash
-cd frontend
-npm install
-npm run dev                       # http://localhost:5173
-```
-
-- **ERP onboarding:** upload exports and see every batch. A new format opens **Mapping Studio**: source columns with types and samples, per-field source or constant with an ordered transform chain, LLM confidence dots, and a live 20-row preview that flags values failing to convert. A drifted batch opens the **drift diff**: missing and new columns, rename hints, failing values, a v1 → patch comparison, and *Approve Patch & Replay Batch*.
-- **Invoices:** a filterable queue with discrepancy badges, and a split-screen **reviewer**: the PDF from a signed URL beside editable header and line-item fields, error banners, flagged fields highlighted, live arithmetic checks, and an "error is on the document" toggle per corrected field.
-- **Metrics bar:** auto-approval rate, compiled batch latency, drift recoveries and extraction accuracy, refreshed every 10 s.
-
-| Method | Endpoint | Purpose |
-| :--- | :--- | :--- |
-| `POST` | `/onboarding/upload` | Upload an ERP export; runs the active spec, or returns a draft mapping or drift report |
-| `GET` / `POST` | `/clients` | List clients / create one (`name`, `code`) |
-| `DELETE` | `/clients/{id}` | Delete a client, all its data (FK cascade) and its storage files |
-| `POST` | `/onboarding/specs/preview` | Dry-run an edited spec on the first 20 rows: valid and invalid rows, `coercion_warnings`, file profile |
-| `POST` | `/onboarding/specs/approve` | Save a new spec version, deactivate the old one, execute or replay the batch |
-| `GET` | `/onboarding/batches` | Recent ingestion batches (`?client_id=`) |
-| `GET` | `/onboarding/batches/{id}` | One batch plus the spec it drifted from |
-| `POST` | `/invoices/upload` | Upload a PDF invoice: extract, then reconcile |
-| `GET` | `/invoices` | List invoices, optionally `?client_id=` and `?status=` |
-| `GET` | `/invoices/{id}` | Invoice detail, line items and a 1-hour signed PDF URL |
-| `POST` | `/invoices/{id}/resolve` | Operator decision with corrections; field diffs go to `audit_corrections`, tagged `DOCUMENT_ERROR` for paths listed in `document_error_fields`, else `EXTRACTION_ERROR`; PO status is refreshed |
-| `GET` | `/metrics/summary` | Auto-approval rate, compiled batch latency P50/P95, drift recoveries, extraction accuracy (misreads only) — aggregated across all clients |
+On Windows, Memurai (`winget install Memurai.MemuraiDeveloper`, as administrator) provides Redis on port 6379. Use `redis://127.0.0.1:6379`, not `localhost`, which tries IPv6 first and times out arq's connection.
 
 ## Tests and benchmark
 
 ```bash
-pytest backend/tests                              # backend unit tests, no network needed
-cd frontend && npm test                           # frontend unit/component tests (Vitest)
-python -m backend.scripts.generate_chaos          # 5 ERP files + 25 invoice PDFs + ground truth
-python -m backend.scripts.run_benchmark           # needs the API running on :8000
+pytest backend/tests                         # unit tests, no network; test_api.py also runs if TEST_DATABASE_URL is set
+cd frontend && npm test                      # frontend tests
+python -m backend.scripts.generate_chaos     # build the benchmark dataset
+python -m backend.scripts.run_benchmark      # full run against the API on :8000 and the worker (--keep-client to inspect)
 ```
 
-The chaos set holds three dirty ERP formats (Latin-1 CSV with title rows and lakh-grouped prices, SAP-style XLSX in grams, nested JSON order lines), a month-2 file with a renamed column and mixed date formats (structural drift), a month-3 file with every date switched to ISO (semantic drift), and 25 invoices in three layouts, 3 of them scanned images: 15 clean and 10 injected failures. The benchmark scores mapping accuracy, loaded-value accuracy, drift detection and recovery, discrepancy precision and recall per status and per code, hash idempotency, and P50/P95 latency. It writes `backend/scripts/benchmark_report.json`. Each run uses a fresh client, so runs don't interfere, and deletes it afterwards (`--keep-client` keeps it for inspection).
+`test_api.py` drives the real app and worker jobs against a throwaway schema in any Postgres 13+, with Storage and the LLM faked. CI runs it against a Postgres container, along with the unit tests, the type check and the frontend build, on every push.
 
-### Latest results
+## Configuration
 
-Three full runs on 2026-12-13 against Supabase (ap-south-1) and NVIDIA NIM, from a Windows laptop. All scored identically on accuracy:
+Everything is in `.env` (see `.env.example`). The ones worth knowing:
 
-| Metric | Result |
-| :--- | :--- |
-| Schema mapping accuracy (LLM draft vs ground truth) | 100% (25/25 fields) |
-| Loaded canonical value accuracy (qty, price, date) | 100% (51/51 cells) |
-| Drift detection / recovery (structural + semantic) | 100% / 100% (2/2) |
-| Invoice discrepancy precision / recall | 100% / 100% (TP 10, FP 0, FN 0, TN 15) |
-| Failure-code precision / recall | 100% / 100% |
-| Exact invoice matches (status and codes) | 25/25, including 3 scanned via vision |
-| SHA-256 re-upload idempotency | Pass |
-| PO line status after the run (`OPEN` / `PARTIALLY_FULFILLED` / `CLOSED`) | 17/17 |
-| Resolve as document error (tagged `DOCUMENT_ERROR`, PO re-billed) | Pass |
-| Compiled batch P50 / P95 (profile + Polars, 21 runs) | 8.8 / 11.3 ms to 21 / 32 ms; one run with other load on the machine: 39 / 295 ms |
-| Repeat-upload request P50 / P95 (incl. storage + DB) | 773–864 / 1023–1195 ms |
-| Invoice processing P50 / P95 | 3.5–3.7 s / 19–34 s (P95 is the vision path) |
+| Setting | Default | What it does |
+| :--- | :--- | :--- |
+| `LLM_PROVIDER` | `gemini` | `gemini` or `nim`; only that provider's key is required |
+| `REDIS_URL` | `redis://127.0.0.1:6379` | the arq queue shared by the API and the worker |
+| `OCR_FALLBACK` | `true` | read scans with local OCR when the vision model is unavailable |
+| `LLM_MAX_RETRIES` | 6 Gemini, 2 NIM | SDK retries per call; Gemini's free tier rate-limits bursts |
+| `MAX_UPLOAD_MB` | `25` | upload size cap |
 
-The dataset is small and synthetic, and LLM output is not deterministic, so treat these numbers as a regression baseline, not as a measure of accuracy on real exports.
+## API
+
+| Method | Endpoint | Purpose |
+| :--- | :--- | :--- |
+| `GET` / `POST` / `DELETE` | `/clients`, `/clients/{id}` | List, create, delete a client (with all its data and files) |
+| `POST` | `/onboarding/upload` | Upload an ERP export; `202 QUEUED`. The worker runs the known mapping, or drafts a mapping or a drift patch |
+| `POST` | `/onboarding/specs/preview` | Dry-run a mapping on the first 20 rows |
+| `POST` | `/onboarding/specs/approve` | Save the mapping as a new version and load the whole file |
+| `GET` | `/onboarding/batches`, `/onboarding/batches/{id}` | Batch history and detail (poll this after an upload) |
+| `POST` | `/invoices/upload` | Upload a PDF; `202 QUEUED`, or the existing invoice for an exact duplicate |
+| `GET` | `/invoices`, `/invoices/{id}` | Invoice queue and detail (with a 1-hour signed PDF URL; poll this after an upload) |
+| `POST` | `/invoices/{id}/resolve` | Reviewer decision; corrections are logged, PO status refreshed |
+| `GET` | `/metrics/summary` | Auto-approval rate, compiled latency, drift recoveries, extraction accuracy |
+| `GET` | `/health` | Postgres, Storage, LLM models and Redis, each reported separately |
+
+If Redis is down, an upload answers `503` and its row is marked `FAILED`.
 
 ## Layout
 
 ```text
-backend/
-  app/            FastAPI app: profiler, compiler, drift_detector, mapper_llm, extractor,
-                  reconciler, corrections, models, routes/
-  migrations/     Alembic (baseline revision applies schema.sql)
-  scripts/        generate_chaos.py, run_benchmark.py, chaos_data/
-  tests/          pytest unit tests
-  schema.sql      Source-of-truth DDL with indexes and RLS
-frontend/
-  src/api/        Typed client and response types
-  src/components/ MappingStudio, DriftDiffModal, InvoiceQueue, InvoiceReviewer, OpsMetricsBar, ...
-  src/lib/        Formatting and mapping-spec helpers
+backend/app/
+  main.py         FastAPI app, CORS, /health and every endpoint
+  config.py       .env settings, async SQLAlchemy session, Supabase Storage
+  models.py       SQLAlchemy tables + Pydantic DSL, extraction and request models
+  llm.py          Gemini / NIM client, mapping and drift-patch prompts, PDF text/vision/OCR extraction
+  erp.py          header profiling, Polars DSL compiler, structural and semantic drift
+  reconciler.py   Decimal 3-way match, PO status refresh, correction diffs
+  worker.py       arq queue and jobs: process_erp_batch, process_invoice
+backend/schema.sql  the whole database schema (idempotent)
+backend/scripts/    generate_chaos, run_benchmark
+backend/tests/      test_erp, test_llm, test_reconciler, test_worker, test_api
+frontend/src/       React console: api.ts (typed client), components/, lib/
 ```
