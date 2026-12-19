@@ -1,0 +1,87 @@
+[
+  {
+    "file": "01_clean_onions_first_truck.pdf",
+    "expected_status": "AUTO_APPROVED",
+    "expected_codes": [],
+    "note": "First truckload, 800 of 2000 kg. Clean."
+  },
+  {
+    "file": "02_clean_pouches_part1.pdf",
+    "expected_status": "AUTO_APPROVED",
+    "expected_codes": [],
+    "note": "Split shipment 1 of 2 (12,000 of 20,000). PO becomes PARTIALLY_FULFILLED."
+  },
+  {
+    "file": "03_clean_pouches_part2.pdf",
+    "expected_status": "AUTO_APPROVED",
+    "expected_codes": [],
+    "note": "Split shipment 2 of 2 (the remaining 8,000). PO becomes CLOSED."
+  },
+  {
+    "file": "04_scanned_oils.pdf",
+    "expected_status": "AUTO_APPROVED",
+    "expected_codes": [],
+    "note": "A scan with no selectable text, so it goes to the vision model. Clean."
+  },
+  {
+    "file": "05_small_price_rise_ok.pdf",
+    "expected_status": "AUTO_APPROVED",
+    "expected_codes": [],
+    "note": "Price 650 vs PO 640: +1.56%, inside the 2% tolerance. Clean."
+  },
+  {
+    "file": "06_price_hike_reefer.pdf",
+    "expected_status": "NEEDS_REVIEW",
+    "expected_codes": [
+      "PRICE_VARIANCE"
+    ],
+    "note": "19,800 vs PO 18,500: +7.03%."
+  },
+  {
+    "file": "07_overbill_pouches.pdf",
+    "expected_status": "NEEDS_REVIEW",
+    "expected_codes": [
+      "PO_CLOSED",
+      "QTY_OVERBILL"
+    ],
+    "note": "1,500 more pouches on a PO that 02 + 03 already billed in full. Upload after 02 and 03."
+  },
+  {
+    "file": "08_math_error_turmeric.pdf",
+    "expected_status": "NEEDS_REVIEW",
+    "expected_codes": [
+      "MATH_MISMATCH"
+    ],
+    "note": "Grand total is 1,000 more than subtotal + GST (96,760)."
+  },
+  {
+    "file": "09_unknown_item_cartons.pdf",
+    "expected_status": "NEEDS_REVIEW",
+    "expected_codes": [
+      "UNKNOWN_SKU"
+    ],
+    "note": "The 24-pack carton was never ordered on LF-5007."
+  },
+  {
+    "file": "10_wrong_vendor_turmeric.pdf",
+    "expected_status": "NEEDS_REVIEW",
+    "expected_codes": [
+      "VENDOR_MISMATCH"
+    ],
+    "note": "LF-5006 was placed with Konkan Spices, not Ratnagiri Traders."
+  },
+  {
+    "file": "11_duplicate_of_01.pdf",
+    "expected_status": "NEEDS_REVIEW",
+    "expected_codes": [
+      "DUPLICATE_INVOICE"
+    ],
+    "note": "Same invoice number as 01 in a different layout, so a different file: caught by vendor + number."
+  },
+  {
+    "file": "12_ghee_needs_feb_file.pdf",
+    "expected_status": "AUTO_APPROVED",
+    "expected_codes": [],
+    "note": "LF-5010 is only in the February export. Clean once February is approved; PO_NOT_FOUND before."
+  }
+]

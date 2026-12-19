@@ -1,0 +1,4 @@
+# Never convert line endings in binary files (core.autocrlf would corrupt PDFs)
+*.pdf  binary
+*.png  binary
+*.xlsx binary
