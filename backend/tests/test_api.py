@@ -20,7 +20,7 @@ from uuid import uuid4
 import httpx
 import pymupdf
 import pytest
-from sqlalchemy import event, text
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -45,15 +45,13 @@ SCHEMA_SQL = (Path(__file__).resolve().parents[1] / "schema.sql").read_text(enco
 # ---------------------------------------------------------------- database
 
 def _engine(schema: str):
-    eng = create_async_engine(async_database_url(DB_URL), poolclass=NullPool)
-
-    @event.listens_for(eng.sync_engine, "connect")
-    def _search_path(dbapi_conn, _record):
-        cur = dbapi_conn.cursor()
-        cur.execute(f'SET search_path TO "{schema}", public')
-        cur.close()
-
-    return eng
+    # search_path as a connection startup setting. A SET sent from a "connect" event
+    # didn't last until the queries ran, so they missed the test schema's tables
+    return create_async_engine(
+        async_database_url(DB_URL),
+        poolclass=NullPool,
+        connect_args={"server_settings": {"search_path": f'"{schema}", public'}},
+    )
 
 
 async def _raw_execute(schema: str, sql: str) -> None:
