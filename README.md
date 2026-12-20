@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/shuvam586/hermes-recon-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/shuvam586/hermes-recon-ai/actions/workflows/ci.yml)
 
-An ERP-agnostic purchase-order and invoice reconciliation system that transforms unfamiliar ERP exports and invoice PDFs into a structured, auditable 3-way matching pipeline. Hermes uses LLMs for schema mapping and invoice extraction, with Redis-backed asynchronous workers coordinating ingestion, document processing, and reconciliation across purchase orders, invoices, and goods receipts.
+An ERP-agnostic purchase-order and invoice reconciliation system that transforms unfamiliar ERP exports and invoice PDFs into a structured, auditable 2-way matching pipeline. Hermes uses LLMs for schema mapping and invoice extraction, with Redis-backed asynchronous workers coordinating ingestion, document processing, and reconciliation across purchase orders and invoices.
 
 The system follows a simple principle: LLMs handle ambiguity, deterministic code handles decisions. AI-assisted schema mapping and invoice extraction feed into a deterministic reconciliation engine built with Python, SQL, and Polars. Once mappings are approved, processing requires no further LLM calls, while every matching decision is backed by explicit, auditable validation rules.
 
@@ -12,25 +12,11 @@ The system follows a simple principle: LLMs handle ambiguity, deterministic code
 
 ---
 
-## Benchmark Highlights
-
-Evaluated end-to-end through the FastAPI upload endpoints, Redis/arq worker queue, and live Postgres + LLM stack across messy multi-ERP exports, schema drift files, and standard + scanned PDF invoices:
-
-| Metric | Result |
-| :--- | :--- |
-| **Compiled mapping execution** (profile + Polars) | **18 ms** P50 · **26 ms** P95 |
-| **End-to-end invoice worker latency** | **2.2 s** P50 · **2.9 s** P95 |
-| **Invoice anomaly detection** (precision / recall) | **100% / 100%** (0 false positives) |
-| **Schema & semantic drift recovery** | **100%** caught, patched & replayed |
-| **PO line state accuracy** (`OPEN` / `PARTIALLY_FULFILLED` / `CLOSED`) | **100%** across split shipments |
-
----
-
 ## Key Capabilities
 
 * **Zero-code customer onboarding:** Profiles unseen CSV, XLSX, or JSON exports and drafts a mapping in a constrained transform DSL (`trim`, `strip_currency`, `to_decimal`, `multiply`, `parse_date`). Operators validate against a 20-row live preview in **Mapping Studio** before compiling it to Polars.
 * **Two-tier drift quarantine & recovery:** Renamed columns or silent format shifts (e.g., `10-Jan-27` changing to `2027-01-10`) automatically quarantine the batch. The LLM drafts a targeted patch, and approval is blocked if a dry-run shows the file would still fail validation.
-* **Exact `Decimal` 3-way matching:** Validates line-item and total math, duplicate invoices, unknown POs/SKUs, closed POs, vendor/currency mismatches, >2% unit price variance, and cumulative over-billing across split shipments.
+* **Exact `Decimal` 2-way matching:** Validates line-item and total math, duplicate invoices, unknown POs/SKUs, closed POs, vendor/currency mismatches, >2% unit price variance, and cumulative over-billing across split shipments.
 * **Resilient document extraction:** Routes digital PDFs to a text model and scans to a vision model, automatically falling back to local OCR (**RapidOCR**) if the vision provider is unreachable - surfacing the fallback state directly to the reviewer.
 * **Provider-agnostic LLM layer:** Supports Google Gemini (default) and NVIDIA NIM behind a single `LLM_PROVIDER` switch.
 * **Auditable human-in-the-loop review:** Reviewer edits in the side-by-side PDF console are logged to `audit_corrections` and classified as `EXTRACTION_ERROR` or `DOCUMENT_ERROR` to track real field-level extraction accuracy.
@@ -111,6 +97,20 @@ class operator,llm,ocr indigo
 
 ---
 
+## How It Was Tested
+
+Every part of Hermes was tested end to end, through the real API, worker, database and LLM, on synthetic files made by [`generate_chaos.py`](./backend/scripts/generate_chaos.py):
+
+* **ERP onboarding:** three messy exports: a legacy CSV with junk title rows and `Rs. 1,45,000.00` prices, an SAP-style spreadsheet with cryptic headers and quantities in grams, and a JSON file with order lines nested inside each order.
+* **Drift:** a later export with a renamed column, and another where the date format quietly changes.
+* **Invoices:** 26 PDFs in three layouts, three of them scanned. They include clean invoices, split shipments, and planted problems: overbilling, price hikes, maths errors, duplicates, and unknown POs and SKUs.
+
+## Try It Yourself
+
+Sample files are ready in [`backend/scripts/test_data`](./backend/scripts/test_data). They belong to a made-up customer, Lakeside Foods: three purchase-order exports and 12 invoices. The [step-by-step guide](./backend/scripts/test_data/README.md) tells you which file to upload, in what order, and what Hermes should do with each one.
+
+---
+
 ## Quick Start
 
 ### 1. Prerequisites & Environment
@@ -138,19 +138,6 @@ uvicorn backend.app.main:app --port 8000     # API & Swagger docs at http://loca
 arq backend.app.worker.WorkerSettings        # Background queue worker
 cd frontend && npm install && npm run dev    # Operator console at http://localhost:5173
 ```
-
----
-
-## Tests & Benchmarks
-
-```bash
-pytest backend/tests                         # Unit tests (set TEST_DATABASE_URL to include integration tests)
-cd frontend && npm test                      # Frontend component & state tests
-python -m backend.scripts.generate_chaos     # Generate synthetic multi-ERP & invoice test suite
-python -m backend.scripts.run_benchmark      # Run full benchmark against :8000 + worker (--keep-client to inspect)
-```
-
-`test_api.py` exercises the real FastAPI routes and `arq` worker jobs against an isolated Postgres schema and runs automatically in GitHub Actions CI on every push.
 
 ---
 

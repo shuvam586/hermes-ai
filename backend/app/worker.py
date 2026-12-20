@@ -454,7 +454,7 @@ async def _run_invoice(db: AsyncSession, invoice: Invoice) -> str:
             if r["sku_key"]:
                 prior_qty_by_sku[r["sku_key"]] = Decimal(r["total_billed"])
 
-    # 4. Deterministic 3-way reconciliation
+    # 4. Deterministic 2-way reconciliation
     status, discrepancies = reconcile_invoice(
         invoice=extracted,
         po_rows=po_rows,

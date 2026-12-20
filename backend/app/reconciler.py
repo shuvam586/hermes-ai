@@ -1,7 +1,7 @@
 """
 Invoice reconciliation and what follows from it:
 
-  1. reconcile_invoice: deterministic 3-way match (invoice vs canonical PO vs
+  1. reconcile_invoice: deterministic 2-way match (invoice vs canonical PO, counting
      quantities already billed) in exact Decimal arithmetic.
   2. refresh_po_status: keeps canonical_purchase_orders.status (OPEN /
      PARTIALLY_FULFILLED / CLOSED) in step with approved invoice quantities.
@@ -31,7 +31,7 @@ from backend.app.models import (
 
 
 # ==============================================================================
-# 1. 3-way reconciliation
+# 1. 2-way reconciliation
 # ==============================================================================
 
 MATH_TOLERANCE = Decimal("0.05")
@@ -99,7 +99,7 @@ def reconcile_invoice(
     is_duplicate_invoice: bool = False,
 ) -> tuple[str, list[Discrepancy]]:
     """
-    Runs deterministic 3-way audit rules against extracted invoice fields,
+    Runs deterministic 2-way audit rules against extracted invoice fields,
     canonical Purchase Orders, and prior billed quantities for split shipments.
     Returns (status, discrepancies) where status is 'AUTO_APPROVED' or 'NEEDS_REVIEW'.
     """

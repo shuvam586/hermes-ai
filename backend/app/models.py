@@ -316,7 +316,7 @@ class DriftReport(BaseModel):
 
 
 # ==============================================================================
-# 3. PDF invoice extraction and 3-way reconciliation
+# 3. PDF invoice extraction and 2-way reconciliation
 # ==============================================================================
 
 class ExtractedLineItem(BaseModel):
