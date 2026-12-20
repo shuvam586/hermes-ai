@@ -186,8 +186,6 @@ ALTER TABLE audit_corrections DROP CONSTRAINT IF EXISTS audit_corrections_correc
 ALTER TABLE audit_corrections ADD CONSTRAINT audit_corrections_correction_type_check
     CHECK (correction_type IN ('EXTRACTION_ERROR', 'DOCUMENT_ERROR'));
 
--- Optional cleanup on a database that had the removed fuzzy SKU matcher. Nothing
--- reads these columns any more; uncomment to drop them (and pgvector, if unused):
--- ALTER TABLE canonical_purchase_orders
---     DROP COLUMN IF EXISTS embedding, DROP COLUMN IF EXISTS embedded_text, DROP COLUMN IF EXISTS embedding_model;
--- DROP EXTENSION IF EXISTS vector;
+-- Columns left by the removed fuzzy SKU matcher; nothing reads them.
+ALTER TABLE canonical_purchase_orders
+    DROP COLUMN IF EXISTS embedding, DROP COLUMN IF EXISTS embedded_text, DROP COLUMN IF EXISTS embedding_model;
