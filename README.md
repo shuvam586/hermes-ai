@@ -4,11 +4,11 @@
 
 An ERP-agnostic purchase-order and invoice reconciliation system that transforms unfamiliar ERP exports and invoice PDFs into a structured, auditable 2-way matching pipeline. Hermes uses LLMs for schema mapping and invoice extraction, with Redis-backed asynchronous workers coordinating ingestion, document processing, and reconciliation across purchase orders and invoices.
 
-The system follows a simple principle: LLMs handle ambiguity, deterministic code handles decisions. AI-assisted schema mapping and invoice extraction feed into a deterministic reconciliation engine built with Python, SQL, and Polars. Once mappings are approved, processing requires no further LLM calls, while every matching decision is backed by explicit, auditable validation rules.
-
 <p align="center">
   <img src="./docs/demo.gif" alt="Demo GIF">
 </p>
+
+The system follows a simple principle: LLMs handle ambiguity, deterministic code handles decisions. AI-assisted schema mapping and invoice extraction feed into a deterministic reconciliation engine built with Python, SQL, and Polars. Once mappings are approved, processing requires no further LLM calls, while every matching decision is backed by explicit, auditable validation rules.
 
 ---
 
